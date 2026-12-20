@@ -57,7 +57,7 @@ timestamp  v212   6 days left
   Withdraw an archive
   Renew snapshot and timestamp
   Published files
-  Switch repository
+  Repository and keys
 ```
 
 The panel shows when each role expires: yellow in the last fifth of its lifetime, red once expired. In a directory
@@ -71,8 +71,13 @@ command line. Withdrawing asks once more in the menu, because `withdraw` itself 
 Where the keys come from is taken from `-keys`, `-keepass-db` and `-keepass-entry` or their environment
 variables, as for every command.
 
-**Several repositories.** "Switch repository" (`s`) opens another directory, with its own keys directory,
-KeePassXC entry and token entry. The menu remembers these settings per directory in `~/.config/tufpub/repositories.json` (paths
+Forms, lists and questions open as a dialog in the middle of the screen.
+
+**Several repositories, and their settings.** "Repository and keys" (`s`) opens another directory or changes the
+settings of the current one: the keys directory, the KeePassXC database with the entries for the keys and for the
+API token, and, for a token that is not kept in KeePassXC, a field to type it. A typed token is kept in the
+memory of the menu until you leave it and handed to the commands through their environment; it is never written
+to a file and never shown. The menu remembers these settings per directory in `~/.config/tufpub/repositories.json` (paths
 and the name of the entry, never a key or a passphrase): `Tab` in the empty directory field goes through the
 repositories opened before and fills in their settings; once you type a path, `Tab` completes it as a shell
 does (to the only match, or as far as all matches agree, which are then listed). The same completion works in
@@ -80,7 +85,7 @@ every field that takes a path. Also, `tufpub` started in a known directory witho
 settings in the environment uses the remembered ones. Commands started from the menu get the settings of the
 repository shown, not those of the environment the menu was started in.
 
-Keys: `↑`/`↓` choose, `Enter` run, `Esc` back, `s` switch repository, `r` reload, `T` switch between the two
+Keys: `↑`/`↓` choose, `Enter` run, `Esc` back, `s` repository and keys, `r` reload, `T` switch between the two
 color themes (`TUFPUB_THEME=purple` or `classic` sets the one to start with), `q` quit. The menu fills the
 terminal.
 
@@ -460,6 +465,30 @@ These come from tests against php-tuf 1.0.3, not from the TUF specification:
   to `A-Z a-z 0-9 . _ -` with `/` between segments.
 - `consistent_snapshot` is always true, keys are ed25519, expiry times have
   whole seconds.
+
+## Running in a container (recommended)
+
+`scripts/docker.sh` runs `tufpub` in a container that brings everything it calls, `keepassxc-cli` included. You
+need Docker and nothing else: no Go, and no KeePassXC command line, which a Flatpak or AppImage of KeePassXC does
+not put in `PATH` anyway. Everybody then runs the same versions.
+
+```bash
+scripts/docker.sh --install     # puts a "tufpub" command into ~/.local/bin that calls this script
+tufpub                          # the menu; the image is built at the first call
+tufpub status
+scripts/docker.sh --build       # build the image again after an update of the sources
+```
+
+- Paths are the same inside the container as outside. Mounted are the current directory, the directory of the
+  KeePassXC database, the keys directory, and what the menu remembers from earlier (repositories, their keys
+  directories and databases). A directory the menu should switch to for the first time has to be named in
+  `TUFPUB_DOCKER_MOUNTS` (several separated by `:`), or start `tufpub` in it once.
+- `FORGEJO_TOKEN`, `TUFPUB_KEYS`, the `TUFPUB_KEEPASS_*` variables and `TUFPUB_THEME` are handed on. Their values
+  do not appear in a command line.
+- The container runs as you, so files it writes belong to you, and it is removed when the command ends.
+- The image is about 600 MB, because the KeePassXC package brings its window libraries along.
+
+A scheduled job that only signs the timestamp does not need the container: it builds the binary as below.
 
 ## Building
 

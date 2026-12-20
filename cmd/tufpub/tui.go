@@ -45,8 +45,8 @@ var uiThemes = map[string]uiTheme{
 
 // uiStyles are the styles of one theme.
 type uiStyles struct {
-	name                                       string
-	frame, title, selected, dim, ok, bad, warn lipgloss.Style
+	name                                            string
+	frame, box, title, selected, dim, ok, bad, warn lipgloss.Style
 }
 
 func newStyles(name string) uiStyles {
@@ -57,6 +57,7 @@ func newStyles(name string) uiStyles {
 	return uiStyles{
 		name:     name,
 		frame:    lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(t.Accent).Padding(0, 1),
+		box:      lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(t.Accent).Padding(1, 2),
 		title:    lipgloss.NewStyle().Bold(true).Foreground(t.Accent),
 		selected: lipgloss.NewStyle().Bold(true).Foreground(t.Highlight),
 		dim:      lipgloss.NewStyle().Foreground(t.Dim),
@@ -147,7 +148,9 @@ type uiField struct {
 	Toggle             bool
 	On                 bool
 	Optional           bool
-	Path               int // Tab completes a path as a shell does: pathAny, or pathDir for directories only
+	Section            string // heading shown above the field: starts a group
+	Secret             bool   // shown as dots
+	Path               int    // Tab completes a path as a shell does: pathAny, or pathDir for directories only
 }
 
 const (
@@ -225,11 +228,12 @@ func uiActions(s uiState) []uiAction {
 
 // uiSwitch opens another repository in the menu, with its own key settings.
 var uiSwitch = uiAction{
-	Key: "switch", Label: "Switch repository",
-	Hint: "open another directory, with its own keys",
+	Key: "switch", Label: "Repository and keys",
+	Hint: "open another repository, or change where keys and API token come from",
 	Apply: func(m *uiModel, f []uiField) error {
 		next := uiSettings{Dir: expandHome(f[0].Value), Keys: expandHome(f[1].Value), KeepassDB: expandHome(f[2].Value), KeepassEntry: f[3].Value,
 			KeepassToken: f[4].Value}
+		token := strings.TrimSpace(f[5].Value)
 		abs, err := filepath.Abs(next.Dir)
 		if err != nil {
 			return err
@@ -243,7 +247,13 @@ var uiSwitch = uiAction{
 		if next.KeepassDB != "" && next.KeepassEntry == "" && next.KeepassToken == "" {
 			return fmt.Errorf("the KeePassXC database needs an entry: for the keys, the token, or both")
 		}
+		if next.KeepassDB != "" {
+			if st, err := os.Stat(next.KeepassDB); err != nil || st.IsDir() {
+				return fmt.Errorf("%s is not a KeePassXC database file", next.KeepassDB)
+			}
+		}
 		next.Dir = abs
+		m.token = token
 		m.open(next)
 		m.flash, m.flashOK = "Now in "+abs, true
 		return nil
@@ -287,7 +297,7 @@ func uiCommands(s uiState) []uiAction {
 			Hint: "replace the published changelog.xml of an extension by an edited file",
 			Fields: func(s uiState) []uiField {
 				return []uiField{
-					{Label: "Extension", Hint: "directory of the extension; Tab goes through the published ones", Suggest: s.extensions()},
+					{Label: "Extension", Hint: "directory of the extension; Tab: the published ones", Suggest: s.extensions()},
 					{Label: "File", Hint: "path of the edited changelog.xml; Tab completes the path", Path: pathAny},
 					{Label: "Keep published", Toggle: true, Hint: "take only versions that are missing so far"},
 					dry,
@@ -335,6 +345,7 @@ type uiModel struct {
 	repo       tuf.Repo
 	set        uiSettings // the repository and where its keys come from
 	known      []uiSettings
+	token      string // Forgejo API token typed in the dialog: for this session, never stored
 	styles     uiStyles
 	state      uiState
 	screen     int
@@ -363,6 +374,7 @@ func (m uiModel) Init() tea.Cmd { return nil }
 // for Enter: the output would be gone as soon as the menu draws again.
 type uiCommand struct {
 	args []string
+	env  []string // added to the environment, never shown
 	in   io.Reader
 	out  io.Writer
 	errw io.Writer
@@ -385,6 +397,7 @@ func (c *uiCommand) Run() error {
 	}
 	fmt.Fprintf(c.out, "\n$ tufpub %s\n\n", strings.Join(shown, " "))
 	cmd := exec.Command(self, c.args...)
+	cmd.Env = append(os.Environ(), c.env...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.out, c.errw
 	err = cmd.Run()
 	if err != nil {
@@ -400,7 +413,12 @@ func (m uiModel) start(args []string) (uiModel, tea.Cmd) {
 	full := append([]string{args[0]}, m.set.options()...)
 	full = append(full, args[1:]...)
 	m.screen, m.flash = uiMenu, ""
-	return m, tea.Exec(&uiCommand{args: full}, func(err error) tea.Msg { return uiDoneMsg{label: label, err: err} })
+	var env []string
+	if m.token != "" {
+		// through the environment, so that it shows up in no command line or process list
+		env = []string{"FORGEJO_TOKEN=" + m.token}
+	}
+	return m, tea.Exec(&uiCommand{args: full, env: env}, func(err error) tea.Msg { return uiDoneMsg{label: label, err: err} })
 }
 
 func (m uiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -472,14 +490,29 @@ func (m uiModel) menuKey(key string) (tea.Model, tea.Cmd) {
 			for _, k := range m.known {
 				dirs = append(dirs, k.Dir)
 			}
+			// filled with the current settings, so that the dialog also serves to change them
 			m.fields = []uiField{
-				{Label: "Directory", Hint: "directory of the repository; Tab goes through the ones opened before, or completes a typed path", Suggest: dirs, Path: pathDir},
-				{Label: "Keys directory", Hint: "directory with the key files; empty if the keys are in KeePassXC only; Tab completes", Optional: true, Path: pathDir},
-				{Label: "KeePassXC database", Hint: "database with the passphrase of the keys; empty for none; Tab completes", Optional: true, Path: pathAny},
-				{Label: "KeePassXC entry", Hint: "entry with the passphrase of the keys, e.g. tufpub/updates.example.org", Optional: true},
-				{Label: "KeePassXC token", Hint: "entry whose password is the Forgejo API token; empty to use $FORGEJO_TOKEN", Optional: true},
+				{Section: "Repository", Label: "Directory", Value: m.set.Dir,
+					Hint: "Tab: repositories opened before, or completes a typed path", Suggest: dirs, Path: pathDir},
+				{Section: "Keys in a directory", Label: "Keys directory", Value: m.set.Keys,
+					Hint: "directory with the key files; empty if they are in KeePassXC only", Optional: true, Path: pathDir},
+				{Section: "Keys and token in KeePassXC (optional)", Label: "Database", Value: m.set.KeepassDB,
+					Hint: "the .kdbx file; empty if KeePassXC is not used", Optional: true, Path: pathAny},
+				{Label: "Entry for the keys", Value: m.set.KeepassEntry,
+					Hint: "its password is the passphrase of the keys, e.g. tufpub/updates", Optional: true},
+				{Label: "Entry for the API token", Value: m.set.KeepassToken,
+					Hint: "its password is the Forgejo API token, e.g. forgejo/read-token", Optional: true},
+				{Section: "Forgejo API token, if not from KeePassXC", Label: "API token", Value: m.token, Secret: true,
+					Hint: "kept for this session only, never written; empty: $FORGEJO_TOKEN", Optional: true},
 			}
-			m.focus, m.suggest, m.screen = 0, -1, uiForm
+			m.suggest = -1
+			for i, d := range dirs {
+				if d == m.set.Dir {
+					m.suggest = i
+				}
+			}
+			m.focus, m.screen = 0, uiForm
+			return m, nil
 		case m.action.Fields != nil:
 			m.fields, m.focus, m.suggest, m.screen = m.action.Fields(m.state), 0, -1, uiForm
 		case m.action.Pick != nil:
@@ -521,6 +554,7 @@ func (m uiModel) formKey(key, text string) (tea.Model, tea.Cmd) {
 				// a repository opened before brings its key settings along
 				known := m.known[m.suggest]
 				m.fields[1].Value, m.fields[2].Value, m.fields[3].Value, m.fields[4].Value = known.Keys, known.KeepassDB, known.KeepassEntry, known.KeepassToken
+				m.fields[5].Value = "" // a token belongs to one server: not carried over
 			}
 		} else {
 			m.focus, m.suggest = (m.focus+1)%len(m.fields), -1
@@ -544,6 +578,10 @@ func (m uiModel) formKey(key, text string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m.start(m.action.Args(m.fields, ""))
+	case "left", "right":
+		if f.Toggle {
+			f.On = !f.On
+		}
 	case "space":
 		if f.Toggle {
 			f.On = !f.On
@@ -597,7 +635,7 @@ func (m uiModel) rows() int {
 	if m.height <= 0 {
 		return 15
 	}
-	return max(m.height-8, 3)
+	return max(m.height-16, 3)
 }
 
 func (m uiModel) View() tea.View {
@@ -617,63 +655,14 @@ func (m uiModel) View() tea.View {
 			}
 		}
 		b.WriteString("\n" + m.viewFlash())
-		b.WriteString(st.dim.Render("↑/↓ choose · Enter run · s switch repository · r reload · T theme · q quit"))
-	case uiForm:
-		b.WriteString(st.title.Render(m.action.Label) + "\n\n")
-		width := 0
-		for _, f := range m.fields {
-			width = max(width, len(f.Label))
+		b.WriteString(st.dim.Render("↑/↓ choose · Enter run · s repository and keys · r reload · T theme · q quit"))
+	default:
+		// everything but the menu is a dialog: a box in the middle of the screen
+		box := st.box.Width(max(40, min(m.width-8, 78))).Render(m.viewDialog())
+		if m.width > 8 && m.height > 6 {
+			box = lipgloss.Place(m.width-4, m.height-4, lipgloss.Center, lipgloss.Center, box)
 		}
-		for i, f := range m.fields {
-			value := f.Value
-			if f.Toggle {
-				value = "[ ]"
-				if f.On {
-					value = "[x]"
-				}
-			}
-			label := fmt.Sprintf("%-*s  ", width, f.Label)
-			if i == m.focus {
-				if !f.Toggle {
-					value += "▏"
-				}
-				b.WriteString(st.selected.Render("› "+label) + value + "\n")
-				b.WriteString(st.dim.Render(strings.Repeat(" ", width+4)+f.Hint) + "\n")
-				if len(m.candidates) > 0 {
-					shown := m.candidates
-					more := ""
-					if len(shown) > 12 {
-						shown, more = shown[:12], fmt.Sprintf("  … %d more", len(m.candidates)-12)
-					}
-					b.WriteString(strings.Repeat(" ", width+4) + strings.Join(shown, "  ") + st.dim.Render(more) + "\n")
-				}
-			} else {
-				b.WriteString("  " + label + value + "\n")
-			}
-		}
-		b.WriteString("\n" + m.viewFlash())
-		b.WriteString(st.dim.Render("↑/↓ field · Space switch · Tab complete · Enter confirm · Esc back"))
-	case uiPick:
-		b.WriteString(st.title.Render(m.action.Label) + st.dim.Render(fmt.Sprintf("  %d", len(m.list))) + "\n\n")
-		rows := m.rows()
-		first := max(0, min(m.line-rows/2, len(m.list)-rows))
-		for i := first; i < min(first+rows, len(m.list)); i++ {
-			if i == m.line {
-				b.WriteString(st.selected.Render("› "+m.list[i]) + "\n")
-			} else {
-				b.WriteString("  " + m.list[i] + "\n")
-			}
-		}
-		help := "↑/↓ choose · Enter select · Esc back"
-		if m.action.Show {
-			help = "↑/↓ scroll · Esc back"
-		}
-		b.WriteString("\n" + st.dim.Render(help))
-	case uiConfirm:
-		b.WriteString(st.title.Render(m.action.Label) + "\n\n")
-		b.WriteString(st.selected.Render(m.list[m.line]) + "\n\n")
-		b.WriteString(st.warn.Render(m.action.Confirm) + "\n\n")
-		b.WriteString(st.dim.Render("y yes · n no"))
+		b.WriteString(box)
 	}
 
 	// the whole terminal, like a full-screen program
@@ -685,6 +674,80 @@ func (m uiModel) View() tea.View {
 	v.AltScreen = true
 	v.WindowTitle = "tufpub"
 	return v
+}
+
+// viewDialog is the content of the open dialog: a form, a list or a question.
+// Each field takes a line for its label and one for its value; the focused
+// one shows its hint below.
+func (m uiModel) viewDialog() string {
+	st := m.styles
+	var b strings.Builder
+	b.WriteString(st.title.Render(m.action.Label) + "\n")
+
+	switch m.screen {
+	case uiForm:
+		labelWidth := 0
+		for _, f := range m.fields {
+			labelWidth = max(labelWidth, len([]rune(f.Label)))
+		}
+		if m.fields[0].Section == "" {
+			b.WriteString("\n")
+		}
+		for i, f := range m.fields {
+			if f.Section != "" {
+				b.WriteString("\n" + st.title.Render(f.Section) + "\n")
+			}
+			value := f.Value
+			if f.Secret {
+				value = strings.Repeat("•", len([]rune(f.Value)))
+			}
+			if f.Toggle {
+				value = "‹ no ›"
+				if f.On {
+					value = "‹ yes ›"
+				}
+			}
+			if i != m.focus {
+				b.WriteString("  " + st.dim.Render(fmt.Sprintf("%-*s", labelWidth, f.Label)) + "  " + value + "\n")
+				continue
+			}
+			if !f.Toggle {
+				value += "▏"
+			}
+			b.WriteString(st.selected.Render("❯ "+fmt.Sprintf("%-*s", labelWidth, f.Label)) + "  " + st.selected.Render(value) + "\n")
+			b.WriteString("    " + st.dim.Render(f.Hint) + "\n")
+			if len(m.candidates) > 0 {
+				shown, more := m.candidates, ""
+				if len(shown) > 8 {
+					shown, more = shown[:8], fmt.Sprintf("  … %d more", len(m.candidates)-8)
+				}
+				b.WriteString("    " + strings.Join(shown, "  ") + st.dim.Render(more) + "\n")
+			}
+		}
+		b.WriteString("\n" + m.viewFlash())
+		b.WriteString(st.dim.Render("↑/↓ field · Space switch · Tab complete · Enter confirm · Esc cancel"))
+	case uiPick:
+		b.WriteString(st.dim.Render(fmt.Sprintf("%d entries", len(m.list))) + "\n\n")
+		rows := m.rows()
+		first := max(0, min(m.line-rows/2, len(m.list)-rows))
+		for i := first; i < min(first+rows, len(m.list)); i++ {
+			if i == m.line {
+				b.WriteString(st.selected.Render("❯ "+m.list[i]) + "\n")
+			} else {
+				b.WriteString("  " + m.list[i] + "\n")
+			}
+		}
+		help := "↑/↓ choose · Enter select · Esc cancel"
+		if m.action.Show {
+			help = "↑/↓ scroll · Esc close"
+		}
+		b.WriteString("\n" + st.dim.Render(help))
+	case uiConfirm:
+		b.WriteString("\n" + st.selected.Render(m.list[m.line]) + "\n\n")
+		b.WriteString(st.warn.Render(m.action.Confirm) + "\n\n")
+		b.WriteString(st.dim.Render("y yes · n no"))
+	}
+	return b.String()
 }
 
 func (m uiModel) viewFlash() string {
@@ -709,8 +772,20 @@ func (m uiModel) viewState() string {
 		line("Published", s.config.BaseURL)
 	}
 	line("Keys", m.set.keysLabel())
-	if m.set.KeepassToken != "" {
-		line("API token", "KeePassXC entry "+m.set.KeepassToken+" (unless $FORGEJO_TOKEN is set)")
+	server := s.config.Server
+	if server == "" {
+		server = m.styles.warn.Render(`not set ("server" in tufpub.json)`)
+	}
+	line("Forgejo", server)
+	switch {
+	case m.token != "":
+		line("API token", "typed in for this session")
+	case os.Getenv("FORGEJO_TOKEN") != "":
+		line("API token", "$FORGEJO_TOKEN")
+	case m.set.KeepassToken != "" && m.set.KeepassDB != "":
+		line("API token", "KeePassXC entry "+m.set.KeepassToken)
+	default:
+		line("API token", m.styles.warn.Render("not set (s sets it; publishing a release needs it)"))
 	}
 	b.WriteString("\n")
 
@@ -770,7 +845,7 @@ func (u uiSettings) keysLabel() string {
 	case keepass:
 		return "KeePassXC entry " + u.KeepassEntry
 	}
-	return "not set (s sets them; signing fails without)"
+	return "not set (s sets them; signing needs them)"
 }
 
 func expandHome(p string) string {

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path"
 	"strings"
@@ -48,14 +49,40 @@ func execute(stdin []byte, args ...string) ([]byte, []byte, error) {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(stdin), &out, &errOut
 	err := cmd.Run()
 	if errors.Is(err, exec.ErrNotFound) {
-		err = fmt.Errorf("%s is not installed or not in PATH", Program)
+		err = ErrNoProgram
 	}
 	return out.Bytes(), errOut.Bytes(), err
+}
+
+// ErrNoProgram is returned when keepassxc-cli cannot be started.
+var ErrNoProgram = errors.New(Program + " is not installed or not in PATH; it comes with KeePassXC (a Flatpak or AppImage of KeePassXC does not put it in PATH)")
+
+// Check reports what is wrong before anything is asked: the program is
+// missing, or the database is not a file.
+func (c *Client) Check() error {
+	if _, err := exec.LookPath(Program); err != nil {
+		return ErrNoProgram
+	}
+	st, err := os.Stat(c.DB)
+	switch {
+	case err != nil:
+		return fmt.Errorf("the KeePassXC database %s cannot be read: %w", c.DB, errors.Unwrap(err))
+	case st.IsDir():
+		return fmt.Errorf("%s is a directory, not a KeePassXC database (a .kdbx file)", c.DB)
+	}
+	return nil
 }
 
 // call runs one keepassxc-cli command on the database. extra follows the
 // database path on the command line.
 func (c *Client) call(command string, flags []string, extra ...string) ([]byte, error) {
+	// what can be checked without the master password comes first, so that it
+	// is not typed for nothing
+	if c.run == nil {
+		if err := c.Check(); err != nil {
+			return nil, err
+		}
+	}
 	if c.NeedsMaster() && !c.hasMaster {
 		if c.Master == nil {
 			return nil, fmt.Errorf("the KeePassXC database needs its master password")
@@ -79,6 +106,9 @@ func (c *Client) call(command string, flags []string, extra ...string) ([]byte, 
 		run = execute
 	}
 	out, errOut, err := run(stdin, args...)
+	if errors.Is(err, ErrNoProgram) {
+		return nil, err
+	}
 	if err != nil {
 		msg := strings.TrimSpace(string(errOut))
 		if msg == "" {
