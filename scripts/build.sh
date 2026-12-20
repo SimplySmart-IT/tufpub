@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Builds the tufpub binary into bin/tufpub-<os>-<arch>.
 # Uses a local Go if there is one, else the golang image (no Go needed on the host).
-# Usage: scripts/build.sh [--all]   --all: linux and darwin, amd64 and arm64
+# Usage: scripts/build.sh [--all | --install [dir]]
+#   --all             linux and darwin, amd64 and arm64
+#   --install [dir]   build for this machine and copy the binary to <dir>/tufpub
+#                     (default: ~/.local/bin), so it can be called as "tufpub"
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -16,10 +19,13 @@ case "$(uname -m)" in
 esac
 
 targets="$host_os/$host_arch"
-if [ "${1:-}" = "--all" ]; then
+install_dir=""
+if [ "${1:-}" = "--all" ] && [ $# -eq 1 ]; then
 	targets="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64"
+elif [ "${1:-}" = "--install" ] && [ $# -le 2 ]; then
+	install_dir="${2:-$HOME/.local/bin}"
 elif [ $# -gt 0 ]; then
-	echo "Usage: scripts/build.sh [--all]" >&2
+	echo "Usage: scripts/build.sh [--all | --install [dir]]" >&2
 	exit 2
 fi
 
@@ -43,3 +49,13 @@ for target in $targets; do
 			"$GO_IMAGE" sh -c '"$@" && chown "$OWNER" "$OUT"' build "${build[@]}"
 	fi
 done
+
+if [ -n "$install_dir" ]; then
+	mkdir -p "$install_dir"
+	install -m 755 "$ROOT/bin/tufpub-$host_os-$host_arch" "$install_dir/tufpub"
+	echo "==> installed $install_dir/tufpub"
+	case ":$PATH:" in
+		*":$install_dir:"*) ;;
+		*) echo "    $install_dir is not in your PATH: add 'export PATH=\"$install_dir:\$PATH\"' to your shell profile" ;;
+	esac
+fi

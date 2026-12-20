@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -27,6 +28,8 @@ const usage = `tufpub - TUF metadata for Joomla extension updates (proof of conc
 
 Usage: tufpub <command> [options]
 
+  setup               new repository in one step: create all keys in -keys and the root metadata
+  publish             release in one step: fetch, check, confirm, sign targets, snapshot and timestamp
   keygen     <name>   write <name>.key (private, encrypted with a passphrase) and <name>.pub (public)
   passwd     <file>   change the passphrase of a private key file
   init                create root metadata for a new repository
@@ -44,6 +47,8 @@ Usage: tufpub <command> [options]
   version             print the version of this program
 
 Run "tufpub <command> -h" for the options of a command.
+With -keys <dir> (or $TUFPUB_KEYS) the keys are taken from <dir>/<role>.key, and
+release, withdraw, changelog and targets sign snapshot and timestamp as well.
 Private keys are read from a file, or from standard input when the path is "-".
 The passphrase of an encrypted key is asked on the terminal, never read from
 standard input or the environment. "keygen -plain" writes an unencrypted key
@@ -61,8 +66,14 @@ type list []string
 func (l *list) String() string     { return strings.Join(*l, ",") }
 func (l *list) Set(v string) error { *l = append(*l, v); return nil }
 
+// cleanup, if set, runs before the program stops with an error.
+var cleanup func()
+
 func fail(err error) {
 	if err != nil {
+		if cleanup != nil {
+			cleanup()
+		}
 		fmt.Fprintln(os.Stderr, "tufpub:", err)
 		os.Exit(1)
 	}
@@ -78,17 +89,93 @@ func pubKeys(paths list) []ed25519.PublicKey {
 	return keys
 }
 
+// keysDir is the value of -keys: the directory that holds <role>.key.
+var keysDir string
+
+// keyFor returns the key file to sign role with: the one named with -key or
+// -sign, else <keys>/<role>.key, else nothing.
+func keyFor(role, explicit string) string {
+	if explicit == "" && keysDir != "" {
+		return filepath.Join(keysDir, role+".key")
+	}
+	return explicit
+}
+
+// passphrases holds the passphrases typed during this run. Keys that share
+// a passphrase are opened without asking again.
+var passphrases [][]byte
+
 func privKey(path string) ed25519.PrivateKey {
 	if path == "" {
-		fail(fmt.Errorf("option -key is required"))
+		fail(fmt.Errorf("option -key or -keys is required"))
 	}
 	label := path
 	if path == "-" {
 		label = "the key on standard input"
+	} else {
+		for _, known := range passphrases {
+			k, err := tuf.ReadPrivateKey(path, nil, func() ([]byte, error) { return known, nil })
+			if err == nil {
+				return k
+			} else if !errors.Is(err, tuf.ErrPassphrase) {
+				fail(err)
+			}
+		}
 	}
-	k, err := tuf.ReadPrivateKey(path, os.Stdin, askPassphrase(label))
+	var typed []byte
+	ask := askPassphrase(label)
+	k, err := tuf.ReadPrivateKey(path, os.Stdin, func() ([]byte, error) {
+		p, err := ask()
+		typed = p
+		return p, err
+	})
 	fail(err)
+	if typed != nil {
+		passphrases = append(passphrases, typed)
+	}
 	return k
+}
+
+// finish signs snapshot and timestamp after the targets were signed, if
+// -keys names where their keys are; otherwise it says what is left to do.
+func finish(r tuf.Repo) {
+	snapshot, timestamp := keyFor(tuf.Snapshot, ""), keyFor(tuf.Timestamp, "")
+	for _, f := range []string{snapshot, timestamp} {
+		if _, err := os.Stat(f); f == "" || err != nil {
+			fmt.Println("next: tufpub snapshot, then tufpub timestamp")
+			return
+		}
+	}
+	v, err := r.WriteSnapshot(privKey(snapshot), lifetime(r, tuf.Snapshot, 0))
+	fail(err)
+	fmt.Printf("wrote metadata/%d.snapshot.json\n", v)
+	v, err = r.WriteTimestamp(privKey(timestamp), lifetime(r, tuf.Timestamp, 0))
+	fail(err)
+	fmt.Printf("wrote metadata/timestamp.json, version %d\n", v)
+	fmt.Println("all roles are signed; commit and push, or deploy")
+}
+
+// doFetch downloads a release into out and prints what it got.
+func doFetch(r tuf.Repo, server, source, tag, asset, out string, pre bool) {
+	cfg, err := r.LoadConfig()
+	fail(err)
+	if server == "" {
+		server = cfg.Server
+	}
+	if server == "" {
+		fail(fmt.Errorf("option -server is required, or server in tufpub.json"))
+	}
+	got, err := forgejo.Fetch(forgejo.Options{Server: server, Repo: source, Tag: tag,
+		Token: os.Getenv("FORGEJO_TOKEN"), Asset: asset, PreRelease: pre, Out: out, TagSigners: cfg.TagSigners})
+	fail(err)
+	if got.Commit != "" {
+		fmt.Printf("tag %s is signed by %s, commit %s\n", tag, got.Signer, got.Commit)
+	} else {
+		fmt.Printf("tag %s: signature NOT checked (no tag_signers in tufpub.json of -repo)\n", tag)
+	}
+	for _, f := range got.Files {
+		fmt.Printf("%s  %8d  %s\n", f.SHA256, f.Size, filepath.Join(out, f.Name))
+	}
 }
 
 // lifetime returns the -days value, or the configured default for role.
@@ -117,7 +204,7 @@ func signTargets(r tuf.Repo, u tuf.TargetsUpdate, retention, key string, days in
 		derived, err = derive(infos)
 		return derived, err
 	}
-	v, res, err := r.UpdateTargets(u, privKey(key))
+	v, res, err := r.UpdateTargets(u, privKey(keyFor(tuf.Targets, key)))
 	fail(err)
 	for _, t := range append(u.Add, derived...) {
 		file := filepath.Join(r.Dir, "targets", filepath.FromSlash(t.Path))
@@ -137,7 +224,7 @@ func signTargets(r tuf.Repo, u tuf.TargetsUpdate, retention, key string, days in
 	for _, p := range res.Unarchived {
 		fmt.Println("unarchived", p)
 	}
-	fmt.Println("next: tufpub snapshot, then tufpub timestamp")
+	finish(r)
 }
 
 // updateSources changes <repo>/sources.json, the unsigned note of where each
@@ -243,9 +330,15 @@ func main() {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
-	cmd, args := os.Args[1], os.Args[2:]
+	run(os.Args[1], os.Args[2:])
+}
+
+// run executes one command; "publish" calls it again for "release".
+func run(cmd string, args []string) {
 	fs := flag.NewFlagSet("tufpub "+cmd, flag.ExitOnError)
 	dir := fs.String("repo", ".", "repository directory (contains metadata/)")
+	fs.StringVar(&keysDir, "keys", os.Getenv("TUFPUB_KEYS"),
+		"directory with root.key, targets.key, snapshot.key and timestamp.key (default: $TUFPUB_KEYS); replaces -key, and commands that sign targets then sign snapshot and timestamp too")
 
 	switch cmd {
 	case "version", "-version", "--version":
@@ -301,6 +394,16 @@ func main() {
 		threshold := fs.Int("root-threshold", 1, "number of root signatures required")
 		days := fs.Int("days", 0, "lifetime of the root metadata in days")
 		fail(fs.Parse(args))
+		if keysDir != "" { // whatever is not named comes from the keys directory
+			if len(signers) == 0 {
+				signers = list{keyFor(tuf.Root, "")}
+			}
+			for role, l := range map[string]*list{tuf.Root: &root, tuf.Targets: &targets, tuf.Snapshot: &snapshot, tuf.Timestamp: &timestamp} {
+				if len(*l) == 0 {
+					*l = list{filepath.Join(keysDir, role+".pub")}
+				}
+			}
+		}
 		var privs []ed25519.PrivateKey
 		for _, s := range signers {
 			privs = append(privs, privKey(s))
@@ -351,29 +454,89 @@ func main() {
 		signTargets(tuf.Repo{Dir: *dir}, tuf.TargetsUpdate{Add: list, Remove: remove}, *retention, *key, *days)
 
 	case "fetch":
-		server := fs.String("server", "", "address of the Forgejo server, https://...")
+		server := fs.String("server", "", "address of the Forgejo server, https://... (default: server in tufpub.json)")
 		source := fs.String("source", "", "repository of the extension as owner/name")
 		tag := fs.String("tag", "", "tag of the published release")
 		out := fs.String("out", "", "directory for the downloaded files")
 		asset := fs.String("asset", "", "name of the ZIP asset, if the release has several and no single pkg_ archive")
 		pre := fs.Bool("prerelease", false, "accept a release marked as pre-release")
 		fail(fs.Parse(args))
-		if *server == "" || *source == "" || *tag == "" || *out == "" {
-			fail(fmt.Errorf("fetch needs -server, -source, -tag and -out; the API token is read from the environment variable FORGEJO_TOKEN"))
+		if *source == "" || *tag == "" || *out == "" {
+			fail(fmt.Errorf("fetch needs -source, -tag and -out; the API token is read from the environment variable FORGEJO_TOKEN"))
 		}
-		cfg, err := tuf.Repo{Dir: *dir}.LoadConfig()
+		doFetch(tuf.Repo{Dir: *dir}, *server, *source, *tag, *asset, *out, *pre)
+
+	case "publish":
+		server := fs.String("server", "", "address of the Forgejo server (default: server in tufpub.json)")
+		source := fs.String("source", "", "repository of the extension as owner/name")
+		tag := fs.String("tag", "", "tag of the published release")
+		asset := fs.String("asset", "", "name of the ZIP asset, if the release has several and no single pkg_ archive")
+		pre := fs.Bool("prerelease", false, "accept a release marked as pre-release")
+		key := fs.String("key", "", "private targets key file (default: targets.key in -keys)")
+		yes := fs.Bool("yes", false, "do not ask for confirmation")
+		dry := fs.Bool("dry-run", false, "show what would be published and stop")
+		fail(fs.Parse(args))
+		if *source == "" || *tag == "" {
+			fail(fmt.Errorf("publish needs -source and -tag; the API token is read from the environment variable FORGEJO_TOKEN"))
+		}
+		tmp, err := os.MkdirTemp("", "tufpub-")
 		fail(err)
-		got, err := forgejo.Fetch(forgejo.Options{Server: *server, Repo: *source, Tag: *tag,
-			Token: os.Getenv("FORGEJO_TOKEN"), Asset: *asset, PreRelease: *pre, Out: *out, TagSigners: cfg.TagSigners})
+		cleanup = func() { os.RemoveAll(tmp) }
+		doFetch(tuf.Repo{Dir: *dir}, *server, *source, *tag, *asset, tmp, *pre)
+		fmt.Println()
+		next := []string{"-repo", *dir, "-keys", keysDir, "-from", tmp, "-key", *key}
+		if *yes {
+			next = append(next, "-yes")
+		}
+		if *dry {
+			next = append(next, "-dry-run")
+		}
+		run("release", next)
+		cleanup()
+
+	case "setup":
+		fail(fs.Parse(args))
+		r := tuf.Repo{Dir: *dir}
+		if keysDir == "" {
+			fail(fmt.Errorf("setup needs -keys <directory>: where the new keys are written, outside of the repository"))
+		}
+		repoAbs, err := filepath.Abs(r.Dir)
 		fail(err)
-		if got.Commit != "" {
-			fmt.Printf("tag %s is signed by %s, commit %s\n", *tag, got.Signer, got.Commit)
-		} else {
-			fmt.Printf("tag %s: signature NOT checked (no tag_signers in tufpub.json of -repo)\n", *tag)
+		keysAbs, err := filepath.Abs(keysDir)
+		fail(err)
+		if rel, err := filepath.Rel(repoAbs, keysAbs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			fail(fmt.Errorf("the keys directory is inside the repository; private keys must stay outside of it"))
 		}
-		for _, f := range got.Files {
-			fmt.Printf("%s  %8d  %s\n", f.SHA256, f.Size, filepath.Join(*out, f.Name))
+		if _, err := r.LoadRoot(); err == nil {
+			fail(fmt.Errorf("%s already has root metadata", r.Dir))
 		}
+		roles := []string{tuf.Root, tuf.Targets, tuf.Snapshot, tuf.Timestamp}
+		for _, role := range roles {
+			for _, ext := range []string{".key", ".pub"} {
+				if _, err := os.Stat(filepath.Join(keysDir, role+ext)); err == nil {
+					fail(fmt.Errorf("%s exists already; setup only writes new keys", filepath.Join(keysDir, role+ext)))
+				}
+			}
+		}
+		fail(os.MkdirAll(keysDir, 0o700))
+		passphrase := newPassphrase("the root, targets and snapshot keys")
+		passphrases = append(passphrases, passphrase)
+		for _, role := range roles {
+			p := passphrase
+			if role == tuf.Timestamp {
+				p = nil // goes into a secret store for the scheduled refresh
+			}
+			id, err := tuf.GenerateKey(filepath.Join(keysDir, role), p)
+			fail(err)
+			fmt.Printf("%-9s key ID %s\n", role, id)
+		}
+		run("init", []string{"-repo", r.Dir, "-keys", keysDir})
+		fmt.Printf(`
+The keys are in %s. root, targets and snapshot share the passphrase you
+typed; "tufpub passwd" gives one of them its own. timestamp.key is NOT encrypted:
+store its content as the secret of the job that refreshes the timestamp.
+Back up the directory and the passphrase in different places.
+`, keysDir)
 
 	case "release":
 		from := fs.String("from", "", "directory written by fetch; replaces -zip, -package and -changelog")
@@ -436,8 +599,8 @@ func main() {
 		if *dry {
 			return
 		}
-		if *key == "" {
-			fail(fmt.Errorf("option -key is required"))
+		if keyFor(tuf.Targets, *key) == "" {
+			fail(fmt.Errorf("option -key or -keys is required"))
 		}
 		if !*yes {
 			answer := confirm(fmt.Sprintf("\nType the version (%s) to publish it: ", plan.Manifest.Version), *key == "-")
@@ -573,8 +736,8 @@ func main() {
 		if *dry {
 			return
 		}
-		if *key == "" {
-			fail(fmt.Errorf("option -key is required"))
+		if keyFor(tuf.Targets, *key) == "" {
+			fail(fmt.Errorf("option -key or -keys is required"))
 		}
 		if !*yes && confirm("\nType yes to publish this changelog: ", *key == "-") != "yes" {
 			fail(fmt.Errorf("not confirmed, nothing was signed"))
@@ -611,7 +774,7 @@ func main() {
 	case "root-sign":
 		key := fs.String("key", "", "private root key file, or - for standard input")
 		fail(fs.Parse(args))
-		st, err := tuf.Repo{Dir: *dir}.SignRoot(privKey(*key))
+		st, err := tuf.Repo{Dir: *dir}.SignRoot(privKey(keyFor(tuf.Root, *key)))
 		fail(err)
 		printRoot(st)
 
@@ -652,7 +815,7 @@ func main() {
 		key := fs.String("key", "", "private snapshot key file, or - for standard input")
 		days := fs.Int("days", 0, "lifetime in days")
 		fail(fs.Parse(args))
-		v, err := tuf.Repo{Dir: *dir}.WriteSnapshot(privKey(*key), lifetime(tuf.Repo{Dir: *dir}, tuf.Snapshot, *days))
+		v, err := tuf.Repo{Dir: *dir}.WriteSnapshot(privKey(keyFor(tuf.Snapshot, *key)), lifetime(tuf.Repo{Dir: *dir}, tuf.Snapshot, *days))
 		fail(err)
 		fmt.Printf("wrote metadata/%d.snapshot.json\n", v)
 
@@ -660,7 +823,7 @@ func main() {
 		key := fs.String("key", "", "private timestamp key file, or - for standard input")
 		days := fs.Int("days", 0, "lifetime in days")
 		fail(fs.Parse(args))
-		v, err := tuf.Repo{Dir: *dir}.WriteTimestamp(privKey(*key), lifetime(tuf.Repo{Dir: *dir}, tuf.Timestamp, *days))
+		v, err := tuf.Repo{Dir: *dir}.WriteTimestamp(privKey(keyFor(tuf.Timestamp, *key)), lifetime(tuf.Repo{Dir: *dir}, tuf.Timestamp, *days))
 		fail(err)
 		fmt.Printf("wrote metadata/timestamp.json, version %d\n", v)
 

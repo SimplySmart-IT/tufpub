@@ -8,10 +8,17 @@
 extension updates. It writes metadata that the php-tuf version bundled in
 Joomla (1.0.3, Joomla 5.1 and later) accepts.
 
+**Tested on Linux only.** The tool, its scripts and this documentation have been tried on Linux. The build script
+also produces macOS binaries, but nobody has run them yet, and Windows is not covered at all (the passphrase prompt
+and the paths in the examples assume a Unix system). Contributions that make it work, or document how it works,
+on other systems are very welcome.
+
 ## What works today
 
 | Command | Purpose |
 |---|---|
+| `setup` | new repository in one step: all keys and the root metadata |
+| `publish` | release in one step: fetch, check, confirm, sign targets, snapshot and timestamp |
 | `keygen <name>` | create an ed25519 key pair (`<name>.key`, `<name>.pub`); the private key is encrypted with a passphrase |
 | `passwd <file>` | change the passphrase of a private key file |
 | `init` | write root metadata for a new repository |
@@ -27,6 +34,12 @@ Joomla (1.0.3, Joomla 5.1 and later) accepts.
 Private keys are read from a file, or from standard input with `-key -`.
 
 ### Private keys
+
+`tufpub setup -repo repo -keys <dir>` starts a new repository in one step: it creates the four key pairs in
+`<dir>`, which must be outside of the repository, and writes the root metadata. root, targets and snapshot get the
+passphrase you type once; the timestamp key is written unencrypted for a scheduled job. `keygen` and `init` do the
+same one by one, for example when the root key is created on another machine.
+
 
 `keygen` asks for a passphrase (at least 12 characters) and stores the private
 key encrypted: Argon2id derives the key, XChaCha20-Poly1305 encrypts the seed.
@@ -47,6 +60,68 @@ root key that means replacing the key with the other root keys, so keep a
 backup of the key file and of the passphrase in different places.
 
 Keep key files outside of every repository.
+
+#### Where to keep the keys
+
+A good place for the working copy is one directory per repository below your home directory:
+
+```sh
+export TUFPUB_KEYS=~/.local/share/tufpub/<repository name>    # in ~/.bashrc or ~/.zshrc
+tufpub setup -repo . -keys "$TUFPUB_KEYS"
+```
+
+`setup` creates it readable by you alone (mode 700, key files 600). How safe is that? As safe as your user
+account. Other users of the machine cannot read it. A program running under your account can, and so can anyone
+with the disk if it is not encrypted. That is why the key files are encrypted with a passphrase: a copied file is
+useless without it. So:
+
+- use a long, random passphrase and do not store it next to the keys;
+- turn on disk encryption on the machine;
+- `timestamp.key` is written unencrypted for the scheduled job. Once its content is stored as that job's secret
+  (and in the password manager, see below), encrypt the local copy: `tufpub passwd "$TUFPUB_KEYS/timestamp.key"`.
+  It is still needed locally, because every release signs a new timestamp;
+- keep `root.key` on a separate medium. It is needed once a year and when
+  keys change.
+
+#### Recommended: passphrase and backup in KeePassXC
+
+Keep one entry per repository in [KeePassXC](https://keepassxc.org): the passphrase as its password, the key
+files as attachments. The database is then the backup of the keys, and the passphrase is never typed from memory
+or written down elsewhere.
+
+In the application: create the entry, let it generate a password of 32 characters or more, use that as the
+passphrase in `tufpub setup`, then add the files under "Advanced > Attachments". Or on the command line:
+
+```sh
+db=~/Passwords.kdbx  entry=tufpub/<repository name>
+keepassxc-cli mkdir "$db" tufpub
+keepassxc-cli add --generate --length 32 "$db" "$entry"
+keepassxc-cli clip "$db" "$entry"                 # passphrase to the clipboard, for the prompts of setup
+tufpub setup -repo . -keys "$TUFPUB_KEYS"
+for f in root.key targets.key snapshot.key timestamp.key root.pub targets.pub snapshot.pub timestamp.pub; do
+    keepassxc-cli attachment-import "$db" "$entry" "$f" "$TUFPUB_KEYS/$f"
+done
+```
+
+After that, store the content of `timestamp.key` as the secret of the scheduled job, then encrypt the local
+copy with `tufpub passwd "$TUFPUB_KEYS/timestamp.key"` and the same passphrase. The attachment in KeePassXC stays
+the unencrypted one, in case the secret has to be set again.
+
+Day to day, `keepassxc-cli clip "$db" "$entry"` (or copying it in the application) puts the passphrase on the
+clipboard for the prompt of `publish`; KeePassXC clears the clipboard after a few seconds.
+
+A key can also be used straight from the database, without a file on disk:
+
+```sh
+keepassxc-cli attachment-export --stdout "$db" "$entry" timestamp.key | tufpub timestamp -repo . -key -
+```
+
+To restore the keys on a new machine, export each attachment into the keys directory
+(`keepassxc-cli attachment-export "$db" "$entry" root.key "$TUFPUB_KEYS/root.key"`, and so on) and run
+`chmod 700 "$TUFPUB_KEYS"; chmod 600 "$TUFPUB_KEYS"/*.key`.
+
+Back up the KeePassXC database itself, and remember that whoever opens it holds both the keys and the passphrase:
+protect it with a strong master password, and a key file or hardware key if you can.
 
 A repository is one directory (`-repo`); the tool has no built-in host or
 project, so several repositories can live side by side. An optional
@@ -159,10 +234,23 @@ conditions; `release` checks them and says which one is not met.
 
 ### Releasing an extension
 
-A release takes three commands and one look at the summary:
+One command, with the keys in a directory outside of the repository:
 
 ```sh
-# 1. download what was published on Forgejo (token from $FORGEJO_TOKEN, sent to -server only)
+export TUFPUB_KEYS=~/keys/updates        # or -keys <dir> on every call
+tufpub publish -repo repo -source owner/extension -tag 2.1.0
+```
+
+`publish` downloads the release (token from `$FORGEJO_TOKEN`, sent to the server only; the server comes from
+`-server` or from `"server": "https://git.example.org"` in `tufpub.json`), checks it, shows what would be
+published, asks for the version as confirmation, and signs targets, snapshot and timestamp. `-dry-run` stops after
+the summary.
+
+The same in single steps, for example to look at the downloaded files first or to sign the roles on different
+machines:
+
+```sh
+# 1. download what was published on Forgejo
 tufpub fetch -repo repo -server https://git.example.org -source owner/extension -tag 2.1.0 -out in
 
 # 2. check, show, confirm, sign
@@ -172,6 +260,11 @@ tufpub release -repo repo -from in -key keys/targets.key
 tufpub snapshot -repo repo -key keys/snapshot.key
 tufpub timestamp -repo repo -key keys/timestamp.key
 ```
+
+With `-keys <dir>` or `$TUFPUB_KEYS`, step 3 is not needed: every command that signs targets (`release`,
+`withdraw`, `changelog`, `targets`) then signs snapshot and timestamp too, and `-key` can be left out. The
+directory holds `root.key`, `targets.key`, `snapshot.key` and `timestamp.key`. Keys that share a passphrase are
+opened with one prompt.
 
 `fetch` refuses drafts, and pre-releases unless `-prerelease` is given. It downloads one ZIP asset: the only one,
 or, if a package is released together with its single extensions, the only one whose name starts with `pkg_`.
@@ -324,9 +417,13 @@ These come from tests against php-tuf 1.0.3, not from the TUF specification:
 ## Building
 
 ```sh
-scripts/build.sh          # bin/tufpub-<os>-<arch> for this machine
-scripts/build.sh --all    # linux and darwin, amd64 and arm64
+scripts/build.sh --install    # build and copy to ~/.local/bin/tufpub, so "tufpub" can be called
+scripts/build.sh              # only build bin/tufpub-<os>-<arch> for this machine
+scripts/build.sh --all        # linux and darwin, amd64 and arm64
 ```
+
+`--install <dir>` installs into another directory. The script says so if that directory is not in your `PATH`;
+then add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` or `~/.zshrc` and open a new terminal.
 
 The script uses a local Go (1.27 or newer) if there is one, else the `golang` Docker image, so Go does not have to
 be installed. `tufpub version` prints the version the binary was built from.

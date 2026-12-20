@@ -25,6 +25,9 @@ type Config struct {
 	// TagSigners lists the SSH public keys (authorized_keys format) that may
 	// sign the tag of a release. If set, "fetch" refuses any other tag.
 	TagSigners []string `json:"tag_signers"`
+	// Server is the Forgejo server "fetch" and "publish" download from when
+	// -server is not given, e.g. "https://git.example.org".
+	Server string `json:"server"`
 }
 
 // LoadConfig reads <Dir>/tufpub.json; a missing file yields the defaults.
@@ -57,6 +60,10 @@ func (r Repo) LoadConfig() (Config, error) {
 		cfg.BaseURL = strings.TrimRight(file.BaseURL, "/")
 	}
 	cfg.TagSigners = file.TagSigners
+	if file.Server != "" && !strings.HasPrefix(file.Server, "https://") {
+		return cfg, errors.New("tufpub.json: server must start with https://")
+	}
+	cfg.Server = file.Server
 	if file.Retention != "" {
 		if !ValidRetention(file.Retention) {
 			return cfg, errors.New("tufpub.json: retention must be all, archive or prune")
