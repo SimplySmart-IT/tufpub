@@ -147,6 +147,65 @@ type uiField struct {
 	Toggle             bool
 	On                 bool
 	Optional           bool
+	Path               int // Tab completes a path as a shell does: pathAny, or pathDir for directories only
+}
+
+const (
+	pathAny = iota + 1
+	pathDir
+)
+
+// completePath completes the last part of a path the way a shell does on Tab:
+// to the only match, or as far as all matches agree. It returns the new value
+// and, if several entries match, their names to show. "~/" stays as typed.
+func completePath(value string, dirsOnly bool) (string, []string) {
+	cut := strings.LastIndex(value, "/") + 1
+	dir, base := value[:cut], value[cut:]
+	look := expandHome(dir)
+	if dir == "" {
+		look = "."
+	}
+	if value == "~" {
+		return "~/", nil
+	}
+	entries, err := os.ReadDir(look)
+	if err != nil {
+		return value, nil
+	}
+	var names []string
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, base) || (strings.HasPrefix(name, ".") && !strings.HasPrefix(base, ".")) {
+			continue
+		}
+		// a link to a directory counts as one
+		st, err := os.Stat(filepath.Join(look, name))
+		isDir := err == nil && st.IsDir()
+		if dirsOnly && !isDir {
+			continue
+		}
+		if isDir {
+			name += "/"
+		}
+		names = append(names, name)
+	}
+	switch len(names) {
+	case 0:
+		return value, nil
+	case 1:
+		return dir + names[0], nil
+	}
+	common := names[0]
+	for _, n := range names[1:] {
+		for !strings.HasPrefix(n, common) {
+			common = common[:len(common)-1]
+		}
+	}
+	common = strings.ToValidUTF8(common, "") // never stop inside a character
+	if len(common) < len(base) {
+		common = base
+	}
+	return dir + common, names
 }
 
 // uiAction is one entry of the menu.
@@ -229,7 +288,7 @@ func uiCommands(s uiState) []uiAction {
 			Fields: func(s uiState) []uiField {
 				return []uiField{
 					{Label: "Extension", Hint: "directory of the extension; Tab goes through the published ones", Suggest: s.extensions()},
-					{Label: "File", Hint: "path of the edited changelog.xml"},
+					{Label: "File", Hint: "path of the edited changelog.xml; Tab completes the path", Path: pathAny},
 					{Label: "Keep published", Toggle: true, Hint: "take only versions that are missing so far"},
 					dry,
 				}
@@ -273,23 +332,24 @@ const (
 )
 
 type uiModel struct {
-	repo    tuf.Repo
-	set     uiSettings // the repository and where its keys come from
-	known   []uiSettings
-	styles  uiStyles
-	state   uiState
-	screen  int
-	cursor  int // menu
-	action  uiAction
-	fields  []uiField
-	focus   int
-	suggest int
-	list    []string
-	line    int
-	flash   string
-	flashOK bool
-	width   int
-	height  int
+	repo       tuf.Repo
+	set        uiSettings // the repository and where its keys come from
+	known      []uiSettings
+	styles     uiStyles
+	state      uiState
+	screen     int
+	cursor     int // menu
+	action     uiAction
+	fields     []uiField
+	focus      int
+	suggest    int
+	candidates []string // matches of the last path completion, shown below the field
+	list       []string
+	line       int
+	flash      string
+	flashOK    bool
+	width      int
+	height     int
 }
 
 type uiDoneMsg struct {
@@ -413,9 +473,9 @@ func (m uiModel) menuKey(key string) (tea.Model, tea.Cmd) {
 				dirs = append(dirs, k.Dir)
 			}
 			m.fields = []uiField{
-				{Label: "Directory", Hint: "directory of the repository; Tab goes through the ones opened before", Suggest: dirs},
-				{Label: "Keys directory", Hint: "directory with the key files; empty if the keys are in KeePassXC only", Optional: true},
-				{Label: "KeePassXC database", Hint: "database with the passphrase of the keys; empty for none", Optional: true},
+				{Label: "Directory", Hint: "directory of the repository; Tab goes through the ones opened before, or completes a typed path", Suggest: dirs, Path: pathDir},
+				{Label: "Keys directory", Hint: "directory with the key files; empty if the keys are in KeePassXC only; Tab completes", Optional: true, Path: pathDir},
+				{Label: "KeePassXC database", Hint: "database with the passphrase of the keys; empty for none; Tab completes", Optional: true, Path: pathAny},
 				{Label: "KeePassXC entry", Hint: "entry with the passphrase of the keys, e.g. tufpub/updates.example.org", Optional: true},
 				{Label: "KeePassXC token", Hint: "entry whose password is the Forgejo API token; empty to use $FORGEJO_TOKEN", Optional: true},
 			}
@@ -436,6 +496,9 @@ func (m uiModel) menuKey(key string) (tea.Model, tea.Cmd) {
 
 func (m uiModel) formKey(key, text string) (tea.Model, tea.Cmd) {
 	f := &m.fields[m.focus]
+	if key != "tab" {
+		m.candidates = nil
+	}
 	switch key {
 	case "esc":
 		m.screen = uiMenu
@@ -444,7 +507,14 @@ func (m uiModel) formKey(key, text string) (tea.Model, tea.Cmd) {
 	case "down":
 		m.focus, m.suggest = (m.focus+1)%len(m.fields), -1
 	case "tab":
-		if len(f.Suggest) > 0 {
+		// known values are gone through while the field is empty or still shows one of them;
+		// once something else is typed, Tab completes it as a path
+		cycling := len(f.Suggest) > 0 && (f.Value == "" || (m.suggest >= 0 && f.Value == f.Suggest[m.suggest]))
+		if f.Path > 0 && !cycling {
+			f.Value, m.candidates = completePath(f.Value, f.Path == pathDir)
+			return m, nil
+		}
+		if cycling {
 			m.suggest = (m.suggest + 1) % len(f.Suggest)
 			f.Value = f.Suggest[m.suggest]
 			if m.action.Key == "switch" {
@@ -569,12 +639,20 @@ func (m uiModel) View() tea.View {
 				}
 				b.WriteString(st.selected.Render("› "+label) + value + "\n")
 				b.WriteString(st.dim.Render(strings.Repeat(" ", width+4)+f.Hint) + "\n")
+				if len(m.candidates) > 0 {
+					shown := m.candidates
+					more := ""
+					if len(shown) > 12 {
+						shown, more = shown[:12], fmt.Sprintf("  … %d more", len(m.candidates)-12)
+					}
+					b.WriteString(strings.Repeat(" ", width+4) + strings.Join(shown, "  ") + st.dim.Render(more) + "\n")
+				}
 			} else {
 				b.WriteString("  " + label + value + "\n")
 			}
 		}
 		b.WriteString("\n" + m.viewFlash())
-		b.WriteString(st.dim.Render("↑/↓ field · Space switch · Tab suggestion · Enter confirm · Esc back"))
+		b.WriteString(st.dim.Render("↑/↓ field · Space switch · Tab complete · Enter confirm · Esc back"))
 	case uiPick:
 		b.WriteString(st.title.Render(m.action.Label) + st.dim.Render(fmt.Sprintf("  %d", len(m.list))) + "\n\n")
 		rows := m.rows()

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -53,6 +55,38 @@ func TestRememberAndOptions(t *testing.T) {
 	for i := range want {
 		if got[i] != want[i] {
 			t.Errorf("options: %q, want %q", got, want)
+		}
+	}
+}
+
+func TestCompletePath(t *testing.T) {
+	d := t.TempDir()
+	for _, dir := range []string{"updates.one", "updates.two", "other", ".hidden"} {
+		if err := os.Mkdir(filepath.Join(d, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(d, "upload.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		in       string
+		dirsOnly bool
+		want     string
+		shown    int
+	}{
+		{d + "/o", true, d + "/other/", 0},        // the only match, with the slash of a directory
+		{d + "/up", true, d + "/updates.", 2},     // as far as both agree; the file does not count
+		{d + "/up", false, d + "/up", 3},          // with files: nothing more in common
+		{d + "/upl", false, d + "/upload.txt", 0}, // a file gets no slash
+		{d + "/", true, d + "/", 3},               // hidden entries only when asked for
+		{d + "/.h", true, d + "/.hidden/", 0},
+		{d + "/nothing", true, d + "/nothing", 0}, // no match: unchanged
+		{d + "/missing/x", true, d + "/missing/x", 0},
+	} {
+		got, shown := completePath(c.in, c.dirsOnly)
+		if got != c.want || len(shown) != c.shown {
+			t.Errorf("%q (dirs only %v): %q with %d shown, want %q with %d", c.in, c.dirsOnly, got, len(shown), c.want, c.shown)
 		}
 	}
 }

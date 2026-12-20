@@ -73,8 +73,10 @@ variables, as for every command.
 
 **Several repositories.** "Switch repository" (`s`) opens another directory, with its own keys directory,
 KeePassXC entry and token entry. The menu remembers these settings per directory in `~/.config/tufpub/repositories.json` (paths
-and the name of the entry, never a key or a passphrase): `Tab` in the directory field goes through the
-repositories opened before and fills in their settings, and `tufpub` started in a known directory without key
+and the name of the entry, never a key or a passphrase): `Tab` in the empty directory field goes through the
+repositories opened before and fills in their settings; once you type a path, `Tab` completes it as a shell
+does (to the only match, or as far as all matches agree, which are then listed). The same completion works in
+every field that takes a path. Also, `tufpub` started in a known directory without key
 settings in the environment uses the remembered ones. Commands started from the menu get the settings of the
 repository shown, not those of the environment the menu was started in.
 
