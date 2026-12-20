@@ -75,6 +75,7 @@ type uiState struct {
 	roles       []tuf.RoleStatus
 	config      tuf.Config
 	paths       []string // all target paths
+	sources     []string // Forgejo repositories releases were published from
 	err         error
 }
 
@@ -86,6 +87,7 @@ func loadState(r tuf.Repo) uiState {
 	if _, err := os.Stat(r.Dir + "/metadata"); err != nil {
 		return s
 	}
+	s.sources = sourceRepos(r.Dir)
 	root, err := r.RootStatus()
 	if err != nil {
 		s.err = err
@@ -99,6 +101,28 @@ func loadState(r tuf.Repo) uiState {
 		s.paths, s.err = r.TargetPaths()
 	}
 	return s
+}
+
+// sourceRepos lists the Forgejo repositories named in sources.json, the note
+// of where each published archive came from.
+func sourceRepos(dir string) []string {
+	var notes map[string]struct {
+		Repo string `json:"repo"`
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "sources.json"))
+	if err != nil || json.Unmarshal(data, &notes) != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, n := range notes {
+		if n.Repo != "" && !seen[n.Repo] {
+			seen[n.Repo] = true
+			out = append(out, n.Repo)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // archives are the published ZIP files; extensions the directories that hold them.
@@ -297,6 +321,60 @@ var uiSwitch = uiAction{
 	},
 }
 
+const (
+	switchOther = "Open another directory …"
+	switchEdit  = "Keys, KeePassXC and API token of the open repository …"
+)
+
+// switchForm is the dialog for the directory and the key settings of u.
+func (m *uiModel) switchForm(u uiSettings, token string) {
+	var dirs []string
+	for _, k := range m.known {
+		dirs = append(dirs, k.Dir)
+	}
+	m.fields = []uiField{
+		{Section: "Repository", Label: "Directory", Value: u.Dir,
+			Hint: "Tab completes a typed path", Suggest: dirs, Path: pathDir},
+		{Section: "Keys and token in KeePassXC (recommended)", Label: "Database", Value: u.KeepassDB,
+			Hint: "the .kdbx file; setup offers to create a missing one; empty: no KeePassXC", Optional: true, Path: pathAny},
+		{Label: "Entry for the keys", Value: u.KeepassEntry,
+			Hint: "its password is the passphrase of the keys, e.g. tufpub/updates", Optional: true},
+		{Label: "Entry for the API token", Value: u.KeepassToken,
+			Hint: "its password is the Forgejo API token, e.g. tufpub/forgejo", Optional: true},
+		{Section: "Keys in a directory, if not in KeePassXC", Label: "Keys directory", Value: u.Keys,
+			Hint: "directory with the key files; empty if they are in KeePassXC only", Optional: true, Path: pathDir},
+		{Section: "Forgejo API token, if not from KeePassXC", Label: "API token", Value: token, Secret: true,
+			Hint: "kept for this session only, never written; empty: $FORGEJO_TOKEN", Optional: true},
+	}
+	m.suggest = -1
+	for i, d := range dirs {
+		if d == u.Dir {
+			m.suggest = i
+		}
+	}
+	m.focus, m.screen = 0, uiForm
+}
+
+// switchPick acts on the chosen line of the list of repositories.
+func (m uiModel) switchPick() (tea.Model, tea.Cmd) {
+	switch {
+	case m.line == len(m.known): // another directory: an empty form
+		m.switchForm(uiSettings{}, "")
+	case m.line > len(m.known) || m.known[m.line].Dir == m.set.Dir: // the open one: its settings
+		m.switchForm(m.set, m.token)
+	default:
+		next := m.known[m.line]
+		if st, err := os.Stat(next.Dir); err != nil || !st.IsDir() {
+			m.flash, m.flashOK = next.Dir+" is not there any more.", false
+			return m, nil
+		}
+		m.token = "" // a typed token belongs to one server: not carried over
+		m.open(next)
+		m.screen, m.flash, m.flashOK = uiMenu, "Now in "+next.Dir+".", true
+	}
+	return m, nil
+}
+
 func uiCommands(s uiState) []uiAction {
 	if !s.initialised {
 		return []uiAction{{
@@ -310,9 +388,13 @@ func uiCommands(s uiState) []uiAction {
 		{
 			Key: "publish", Label: "Publish a release",
 			Hint: "download a published release, check it, confirm, sign",
-			Fields: func(uiState) []uiField {
+			Fields: func(s uiState) []uiField {
+				hint := "owner/name on the Forgejo server"
+				if len(s.sources) > 0 {
+					hint += "; Tab: those published from before"
+				}
 				return []uiField{
-					{Label: "Repository", Hint: "owner/name on the Forgejo server"},
+					{Label: "Repository", Hint: hint, Suggest: s.sources},
 					{Label: "Tag", Hint: "tag of the published release, e.g. 1.2.0"},
 					{Label: "Pre-release", Toggle: true, Hint: "accept a release marked as pre-release"},
 					dry,
@@ -484,32 +566,17 @@ func (m uiModel) menuKey(key string) (tea.Model, tea.Cmd) {
 		m.flash = ""
 		switch {
 		case m.action.Key == "switch":
-			var dirs []string
+			// the repositories opened before, to choose from; the form only for a new one or for changes
+			m.list = nil
 			for _, k := range m.known {
-				dirs = append(dirs, k.Dir)
-			}
-			// filled with the current settings, so that the dialog also serves to change them
-			m.fields = []uiField{
-				{Section: "Repository", Label: "Directory", Value: m.set.Dir,
-					Hint: "Tab: repositories opened before, or completes a typed path", Suggest: dirs, Path: pathDir},
-				{Section: "Keys and token in KeePassXC (recommended)", Label: "Database", Value: m.set.KeepassDB,
-					Hint: "the .kdbx file; setup offers to create a missing one; empty: no KeePassXC", Optional: true, Path: pathAny},
-				{Label: "Entry for the keys", Value: m.set.KeepassEntry,
-					Hint: "its password is the passphrase of the keys, e.g. tufpub/updates", Optional: true},
-				{Label: "Entry for the API token", Value: m.set.KeepassToken,
-					Hint: "its password is the Forgejo API token, e.g. forgejo/read-token", Optional: true},
-				{Section: "Keys in a directory, if not in KeePassXC", Label: "Keys directory", Value: m.set.Keys,
-					Hint: "directory with the key files; empty if they are in KeePassXC only", Optional: true, Path: pathDir},
-				{Section: "Forgejo API token, if not from KeePassXC", Label: "API token", Value: m.token, Secret: true,
-					Hint: "kept for this session only, never written; empty: $FORGEJO_TOKEN", Optional: true},
-			}
-			m.suggest = -1
-			for i, d := range dirs {
-				if d == m.set.Dir {
-					m.suggest = i
+				line := k.Dir
+				if k.Dir == m.set.Dir {
+					line += "  (open)"
 				}
+				m.list = append(m.list, line)
 			}
-			m.focus, m.screen = 0, uiForm
+			m.list = append(m.list, switchOther, switchEdit)
+			m.line, m.screen = min(1, len(m.known)), uiPick // the one used before this one, if any
 			return m, nil
 		case m.action.Fields != nil:
 			m.fields, m.focus, m.suggest, m.screen = m.action.Fields(m.state), 0, -1, uiForm
@@ -602,6 +669,9 @@ func (m uiModel) pickKey(key string) (tea.Model, tea.Cmd) {
 	case "pgdown":
 		m.line = min(m.line+m.rows(), len(m.list)-1)
 	case "enter":
+		if m.action.Key == "switch" {
+			return m.switchPick()
+		}
 		if m.action.Show {
 			m.screen = uiMenu
 			return m, nil
@@ -716,7 +786,12 @@ func (m uiModel) viewDialog() string {
 		b.WriteString("\n" + m.viewFlash())
 		b.WriteString(st.dim.Render("↑/↓ field · ←/→ cursor · Tab complete · Enter confirm · Esc cancel"))
 	case uiPick:
-		b.WriteString(st.dim.Render(fmt.Sprintf("%d entries", len(m.list))) + "\n\n")
+		if m.action.Key == "switch" {
+			b.WriteString(st.dim.Render("Repositories opened before, the last one first") + "\n\n")
+		} else {
+			b.WriteString(st.dim.Render(fmt.Sprintf("%d entries", len(m.list))) + "\n\n")
+		}
+		b.WriteString(m.viewFlash())
 		rows := m.rows()
 		first := max(0, min(m.line-rows/2, len(m.list)-rows))
 		for i := first; i < min(first+rows, len(m.list)); i++ {

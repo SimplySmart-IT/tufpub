@@ -87,15 +87,17 @@ everything after it. Pasted text is inserted at the cursor.
 the Forgejo server (`server`) in `tufpub.json`. Everything else in that file stays as it is. The file belongs to
 the repository: commit it.
 
-**Several repositories, and their settings.** "Repository and keys" (`s`) opens another directory or changes the
-settings of the current one: the keys directory, the KeePassXC database with the entries for the keys and for the
-API token, and, for a token that is not kept in KeePassXC, a field to type it. A typed token is kept in the
-memory of the menu until you leave it and handed to the commands through their environment; it is never written
-to a file and never shown. The menu remembers these settings per directory in `~/.config/tufpub/repositories.json` (paths
-and the name of the entry, never a key or a passphrase): `Tab` in the empty directory field goes through the
-repositories opened before and fills in their settings; once you type a path, `Tab` completes it as a shell
-does (to the only match, or as far as all matches agree, which are then listed). The same completion works in
-every field that takes a path. Also, `tufpub` started in a known directory without key
+**Several repositories, and their settings.** "Repository and keys" (`s`) lists the repositories opened before,
+the last one first: `Enter` on one of them opens it with the settings remembered for it. Two more lines lead to a
+dialog: "Open another directory" for a repository that is not in the list yet, and "Keys, KeePassXC and API token
+of the open repository" to change its settings: the keys directory, the KeePassXC database with the entries for
+the keys and for the API token, and, for a token that is not kept in KeePassXC, a field to type it. A typed token
+is kept in the memory of the menu until you leave it or open another repository, and handed to the commands
+through their environment; it is never written to a file and never shown. The menu remembers the settings per
+directory in `~/.config/tufpub/repositories.json` (paths and the name of the entry, never a key or a
+passphrase). In a field that takes a path, `Tab` completes what you typed as a shell does (to the only match, or
+as far as all matches agree, which are then listed). In "Publish a release", `Tab` in the empty repository field
+goes through the Forgejo repositories releases were published from before. Also, `tufpub` started in a known directory without key
 settings in the environment uses the remembered ones. Commands started from the menu get the settings of the
 repository shown, not those of the environment the menu was started in.
 

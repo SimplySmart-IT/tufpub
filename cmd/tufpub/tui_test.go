@@ -148,3 +148,52 @@ func TestEditText(t *testing.T) {
 		t.Fatalf("kill to the end, space: %q", v)
 	}
 }
+
+func TestSourceRepos(t *testing.T) {
+	dir := t.TempDir()
+	if got := sourceRepos(dir); got != nil {
+		t.Errorf("without the file: %q", got)
+	}
+	note := `{"a/x-1.zip":{"repo":"me/x","tag":"1"},"a/x-2.zip":{"repo":"me/x","tag":"2"},"b/a-1.zip":{"repo":"me/a","tag":"1"}}`
+	if err := os.WriteFile(filepath.Join(dir, "sources.json"), []byte(note), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := sourceRepos(dir); len(got) != 2 || got[0] != "me/a" || got[1] != "me/x" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestSwitchPick(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	a, b := t.TempDir(), t.TempDir()
+	m := uiModel{known: []uiSettings{{Dir: a, Keys: "/ka"}, {Dir: b, Keys: "/kb"}, {Dir: filepath.Join(a, "gone")}}, token: "typed"}
+	m.set = m.known[0]
+
+	// another known repository opens at once, with its settings and without the typed token
+	m.line = 1
+	got, _ := m.switchPick()
+	next := got.(uiModel)
+	if next.set.Dir != b || next.set.Keys != "/kb" || next.token != "" || next.screen != uiMenu || next.known[0].Dir != b {
+		t.Errorf("known repository: %+v, screen %d", next.set, next.screen)
+	}
+	// one that was deleted stays in the list with a message
+	m.line = 2
+	got, _ = m.switchPick()
+	if next = got.(uiModel); next.set.Dir != a || next.flashOK || next.flash == "" {
+		t.Errorf("missing directory: %+v, %q", next.set, next.flash)
+	}
+	// the open one and the last line lead to the form with the current values
+	for _, line := range []int{0, 4} {
+		m.line = line
+		got, _ = m.switchPick()
+		if next = got.(uiModel); next.screen != uiForm || next.fields[0].Value != a || next.fields[5].Value != "typed" {
+			t.Errorf("line %d: screen %d, fields %+v", line, next.screen, next.fields)
+		}
+	}
+	// "another directory" is an empty form
+	m.line = 3
+	got, _ = m.switchPick()
+	if next = got.(uiModel); next.screen != uiForm || next.fields[0].Value != "" || next.fields[5].Value != "" {
+		t.Errorf("another directory: %+v", next.fields)
+	}
+}
