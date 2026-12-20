@@ -625,6 +625,14 @@ func run(cmd string, args []string) {
 		if _, err := r.LoadRoot(); err == nil {
 			fail(fmt.Errorf("%s already has root metadata", r.Dir))
 		}
+		// a database that is not there yet is created first, before any key exists
+		if store != nil && store.Missing() {
+			if confirm(fmt.Sprintf("The KeePassXC database %s does not exist. Type yes to create it: ", kpDB), false) != "yes" {
+				fail(fmt.Errorf("nothing was created"))
+			}
+			fail(store.CreateDatabase(newPassphrase("the new KeePassXC database (its master password)")))
+			fmt.Printf("created the KeePassXC database %s\n", kpDB)
+		}
 		// where the key files are written: the keys directory, or a
 		// temporary one if they are kept in KeePassXC alone
 		out, temporary := keysDir, false

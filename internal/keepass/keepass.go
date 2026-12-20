@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"strings"
 )
 
@@ -70,6 +71,41 @@ func (c *Client) Check() error {
 	case st.IsDir():
 		return fmt.Errorf("%s is a directory, not a KeePassXC database (a .kdbx file)", c.DB)
 	}
+	return nil
+}
+
+// Missing reports whether the database file does not exist yet.
+func (c *Client) Missing() bool {
+	_, err := os.Stat(c.DB)
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// CreateDatabase creates the database file, protected by a master password
+// alone, and uses that password for the calls that follow. The directory is
+// created if needed, readable by the owner only.
+func (c *Client) CreateDatabase(master []byte) error {
+	if !c.Missing() {
+		return fmt.Errorf("%s exists already", c.DB)
+	}
+	if len(c.Options) > 0 {
+		return fmt.Errorf("a database that needs more than a master password (TUFPUB_KEEPASS_OPTIONS) has to be created in KeePassXC itself")
+	}
+	run := c.run
+	if run == nil {
+		if _, err := exec.LookPath(Program); err != nil {
+			return ErrNoProgram
+		}
+		run = execute
+	}
+	if err := os.MkdirAll(filepath.Dir(c.DB), 0o700); err != nil {
+		return err
+	}
+	// the new password is asked twice
+	stdin := append(append(append([]byte{}, master...), '\n'), append(append([]byte{}, master...), '\n')...)
+	if _, errOut, err := run(stdin, "db-create", "--quiet", "--set-password", c.DB); err != nil {
+		return fmt.Errorf("%s db-create: %s (%v)", Program, strings.TrimSpace(string(errOut)), err)
+	}
+	c.master, c.hasMaster = append([]byte{}, master...), true
 	return nil
 }
 

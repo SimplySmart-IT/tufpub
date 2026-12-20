@@ -162,6 +162,10 @@ tufpub setup -repo .       # creates the entry with a generated passphrase, the 
 tufpub publish -repo . -source owner/extension -tag 2.1.0
 ```
 
+If the database file does not exist yet, `setup` offers to create it: you confirm with `yes` and choose its
+master password (at least 12 characters, typed twice). The file and its directory are readable by you alone. A
+database that should need more than a password, a key file for example, has to be created in KeePassXC itself.
+
 There are two ways to use it, chosen by whether a keys directory is set:
 
 | | Keys | You get |

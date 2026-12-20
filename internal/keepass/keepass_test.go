@@ -100,3 +100,30 @@ func TestPasswordOfAnotherEntry(t *testing.T) {
 		t.Errorf("master password asked %d times", asked)
 	}
 }
+
+func TestCreateDatabase(t *testing.T) {
+	db := t.TempDir() + "/new/keys.kdbx"
+	var stdin, line string
+	c := &Client{DB: db, Entry: "e", Master: func() ([]byte, error) { t.Error("master asked after creating"); return nil, nil }}
+	c.run = func(in []byte, args ...string) ([]byte, []byte, error) {
+		stdin, line = string(in), strings.Join(args, " ")
+		return []byte("value\n"), nil, nil
+	}
+	if !c.Missing() {
+		t.Fatal("a file that is not there should be missing")
+	}
+	if err := c.CreateDatabase([]byte("new master pw")); err != nil {
+		t.Fatal(err)
+	}
+	if stdin != "new master pw\nnew master pw\n" || line != "db-create --quiet --set-password "+db {
+		t.Errorf("stdin %q, call %q", stdin, line)
+	}
+	// the calls that follow use the new password without asking
+	if _, err := c.Passphrase(); err != nil || stdin != "new master pw\n" {
+		t.Errorf("passphrase after creating: %v, stdin %q", err, stdin)
+	}
+	c.Options = []string{"--key-file", "k"}
+	if err := (&Client{DB: db, Options: c.Options}).CreateDatabase([]byte("x")); err == nil {
+		t.Error("a database with extra options must not be created here")
+	}
+}

@@ -10,6 +10,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image/color"
 	"io"
@@ -231,9 +232,11 @@ var uiSwitch = uiAction{
 	Key: "switch", Label: "Repository and keys",
 	Hint: "open another repository, or change where keys and API token come from",
 	Apply: func(m *uiModel, f []uiField) error {
-		next := uiSettings{Dir: expandHome(f[0].Value), Keys: expandHome(f[1].Value), KeepassDB: expandHome(f[2].Value), KeepassEntry: f[3].Value,
-			KeepassToken: f[4].Value}
+		// the fields in the order of the dialog
+		next := uiSettings{Dir: expandHome(f[0].Value), KeepassDB: expandHome(f[1].Value), KeepassEntry: f[2].Value,
+			KeepassToken: f[3].Value, Keys: expandHome(f[4].Value)}
 		token := strings.TrimSpace(f[5].Value)
+		note := ""
 		abs, err := filepath.Abs(next.Dir)
 		if err != nil {
 			return err
@@ -248,14 +251,20 @@ var uiSwitch = uiAction{
 			return fmt.Errorf("the KeePassXC database needs an entry: for the keys, the token, or both")
 		}
 		if next.KeepassDB != "" {
-			if st, err := os.Stat(next.KeepassDB); err != nil || st.IsDir() {
-				return fmt.Errorf("%s is not a KeePassXC database file", next.KeepassDB)
+			st, err := os.Stat(next.KeepassDB)
+			switch {
+			case err == nil && st.IsDir():
+				return fmt.Errorf("%s is a directory; give the database file, e.g. %s", next.KeepassDB, filepath.Join(next.KeepassDB, "keys.kdbx"))
+			case errors.Is(err, os.ErrNotExist):
+				note = " The KeePassXC database does not exist yet: \"Set up this repository\" offers to create it."
+			case err != nil:
+				return err
 			}
 		}
 		next.Dir = abs
 		m.token = token
 		m.open(next)
-		m.flash, m.flashOK = "Now in "+abs, true
+		m.flash, m.flashOK = "Now in "+abs+"."+note, true
 		return nil
 	},
 }
@@ -494,14 +503,14 @@ func (m uiModel) menuKey(key string) (tea.Model, tea.Cmd) {
 			m.fields = []uiField{
 				{Section: "Repository", Label: "Directory", Value: m.set.Dir,
 					Hint: "Tab: repositories opened before, or completes a typed path", Suggest: dirs, Path: pathDir},
-				{Section: "Keys in a directory", Label: "Keys directory", Value: m.set.Keys,
-					Hint: "directory with the key files; empty if they are in KeePassXC only", Optional: true, Path: pathDir},
-				{Section: "Keys and token in KeePassXC (optional)", Label: "Database", Value: m.set.KeepassDB,
-					Hint: "the .kdbx file; empty if KeePassXC is not used", Optional: true, Path: pathAny},
+				{Section: "Keys and token in KeePassXC (recommended)", Label: "Database", Value: m.set.KeepassDB,
+					Hint: "the .kdbx file; setup offers to create a missing one; empty: no KeePassXC", Optional: true, Path: pathAny},
 				{Label: "Entry for the keys", Value: m.set.KeepassEntry,
 					Hint: "its password is the passphrase of the keys, e.g. tufpub/updates", Optional: true},
 				{Label: "Entry for the API token", Value: m.set.KeepassToken,
 					Hint: "its password is the Forgejo API token, e.g. forgejo/read-token", Optional: true},
+				{Section: "Keys in a directory, if not in KeePassXC", Label: "Keys directory", Value: m.set.Keys,
+					Hint: "directory with the key files; empty if they are in KeePassXC only", Optional: true, Path: pathDir},
 				{Section: "Forgejo API token, if not from KeePassXC", Label: "API token", Value: m.token, Secret: true,
 					Hint: "kept for this session only, never written; empty: $FORGEJO_TOKEN", Optional: true},
 			}
@@ -553,7 +562,7 @@ func (m uiModel) formKey(key, text string) (tea.Model, tea.Cmd) {
 			if m.action.Key == "switch" {
 				// a repository opened before brings its key settings along
 				known := m.known[m.suggest]
-				m.fields[1].Value, m.fields[2].Value, m.fields[3].Value, m.fields[4].Value = known.Keys, known.KeepassDB, known.KeepassEntry, known.KeepassToken
+				m.fields[1].Value, m.fields[2].Value, m.fields[3].Value, m.fields[4].Value = known.KeepassDB, known.KeepassEntry, known.KeepassToken, known.Keys
 				m.fields[5].Value = "" // a token belongs to one server: not carried over
 			}
 		} else {
