@@ -35,6 +35,10 @@ project, so several repositories can live side by side. An optional
 }
 ```
 
+The default lifetime of the snapshot suits a setup where a scheduled job signs snapshot and timestamp. If a person
+signs the snapshot with each release and only the timestamp is refreshed automatically, give the snapshot the
+lifetime of the targets (`"snapshot": 180`), otherwise it expires two weeks after the last release.
+
 ### Signed attributes of a target
 
 `targets -custom '<path>={...}'` stores attributes in the signed metadata. The
