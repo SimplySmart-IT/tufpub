@@ -35,6 +35,9 @@ type Options struct {
 	Asset      string // name of the ZIP asset; needed only if the choice is not clear
 	PreRelease bool   // also accept a release marked as pre-release
 	Out        string // directory the files are written to
+	// TagSigners lists SSH public keys (authorized_keys format). If it is not
+	// empty, the tag must be annotated and signed by one of them.
+	TagSigners []string
 }
 
 // Source says where an archive was downloaded from. Fetch writes it as
@@ -43,6 +46,17 @@ type Source struct {
 	URL  string `json:"url"`
 	Repo string `json:"repo"`
 	Tag  string `json:"tag"`
+	// Commit and Signer are set when the signature of the tag was checked:
+	// the commit the signed tag points to, and the fingerprint of the key.
+	Commit string `json:"commit,omitempty"`
+	Signer string `json:"tag_signer,omitempty"`
+}
+
+// Result is what Fetch downloaded.
+type Result struct {
+	Files  []File
+	Commit string // empty when the tag signature was not checked
+	Signer string
 }
 
 // File is one downloaded file.
@@ -87,13 +101,26 @@ func pickZip(names []string, asset string) (string, error) {
 // Fetch downloads one ZIP asset (see pickZip), changelog.xml if the release has one,
 // and package.json as of the tag. Drafts are refused: only what was published
 // on the server can be released. The token is sent to Server only.
-func Fetch(o Options) ([]File, error) {
+//
+// With TagSigners the signature of the tag is checked first (see VerifyTag),
+// and package.json is read at the signed commit instead of at the tag name.
+func Fetch(o Options) (Result, error) {
+	files, commit, signer, err := fetch(o)
+	return Result{Files: files, Commit: commit, Signer: signer}, err
+}
+
+func fetch(o Options) (files []File, commit, signer string, err error) {
+	fail := func(err error) ([]File, string, string, error) { return nil, "", "", err }
+	signers, err := ParseSigners(o.TagSigners)
+	if err != nil {
+		return fail(err)
+	}
 	base, err := url.Parse(strings.TrimRight(o.Server, "/"))
 	if err != nil || base.Scheme != "https" || base.Host == "" {
-		return nil, fmt.Errorf("server must be an https:// address")
+		return fail(fmt.Errorf("server must be an https:// address"))
 	}
 	if !repoName.MatchString(o.Repo) {
-		return nil, fmt.Errorf("source must be given as owner/name")
+		return fail(fmt.Errorf("source must be given as owner/name"))
 	}
 	client := &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if req.URL.Host != base.Host || req.URL.Scheme != "https" {
@@ -124,7 +151,7 @@ func Fetch(o Options) ([]File, error) {
 
 	res, err := get(api + "/releases/tags/" + url.PathEscape(o.Tag))
 	if err != nil {
-		return nil, err
+		return fail(err)
 	}
 	var rel struct {
 		TagName    string `json:"tag_name"`
@@ -138,15 +165,15 @@ func Fetch(o Options) ([]File, error) {
 	err = json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&rel)
 	res.Body.Close()
 	if err != nil {
-		return nil, fmt.Errorf("release %s: %w", o.Tag, err)
+		return fail(fmt.Errorf("release %s: %w", o.Tag, err))
 	}
 	switch {
 	case rel.TagName != o.Tag:
-		return nil, fmt.Errorf("asked for tag %q, server answered with %q", o.Tag, rel.TagName)
+		return fail(fmt.Errorf("asked for tag %q, server answered with %q", o.Tag, rel.TagName))
 	case rel.Draft:
-		return nil, fmt.Errorf("release %s is a draft; publish it on the server first", o.Tag)
+		return fail(fmt.Errorf("release %s is a draft; publish it on the server first", o.Tag))
 	case rel.PreRelease && !o.PreRelease:
-		return nil, fmt.Errorf("release %s is marked as pre-release; pass -prerelease to accept it", o.Tag)
+		return fail(fmt.Errorf("release %s is marked as pre-release; pass -prerelease to accept it", o.Tag))
 	}
 	want := map[string]string{} // file name -> address
 	zips := map[string]string{}
@@ -161,26 +188,56 @@ func Fetch(o Options) ([]File, error) {
 	}
 	chosen, err := pickZip(names, o.Asset)
 	if err != nil {
-		return nil, fmt.Errorf("release %s: %w", o.Tag, err)
+		return fail(fmt.Errorf("release %s: %w", o.Tag, err))
 	}
 	if !assetName.MatchString(chosen) {
-		return nil, fmt.Errorf("asset name %q is not accepted", chosen)
+		return fail(fmt.Errorf("asset name %q is not accepted", chosen))
 	}
 	want[chosen] = zips[chosen]
-	want["package.json"] = api + "/raw/package.json?ref=" + url.QueryEscape(o.Tag)
+
+	ref := o.Tag
+	if len(signers) > 0 {
+		var tag struct {
+			ID     string `json:"id"`
+			Commit struct {
+				SHA string `json:"sha"`
+			} `json:"commit"`
+		}
+		if err := getJSON(get, api+"/tags/"+url.PathEscape(o.Tag), &tag); err != nil {
+			return fail(err)
+		}
+		if !commitID.MatchString(tag.ID) || tag.ID == tag.Commit.SHA {
+			return fail(fmt.Errorf("tag %s is not an annotated tag, so it carries no signature", o.Tag))
+		}
+		var object struct {
+			Verification struct {
+				Payload   string `json:"payload"`
+				Signature string `json:"signature"`
+			} `json:"verification"`
+		}
+		if err := getJSON(get, api+"/git/tags/"+tag.ID, &object); err != nil {
+			return fail(err)
+		}
+		// The server's own verdict is ignored: the signature is checked here.
+		commit, signer, err = VerifyTag(object.Verification.Payload, object.Verification.Signature, signers, o.Tag)
+		if err != nil {
+			return fail(fmt.Errorf("tag %s: %w", o.Tag, err))
+		}
+		ref = commit
+	}
+	want["package.json"] = api + "/raw/package.json?ref=" + url.QueryEscape(ref)
 
 	if err := os.MkdirAll(o.Out, 0o755); err != nil {
-		return nil, err
+		return fail(err)
 	}
 	if old, _ := filepath.Glob(filepath.Join(o.Out, "*.zip")); len(old) > 1 || (len(old) == 1 && filepath.Base(old[0]) != chosen) {
-		return nil, fmt.Errorf("%s already holds another ZIP file; use an empty directory", o.Out)
+		return fail(fmt.Errorf("%s already holds another ZIP file; use an empty directory", o.Out))
 	}
-	var files []File
 	for _, name := range []string{"package.json", "changelog.xml"} {
 		if u, ok := want[name]; ok {
 			f, err := download(get, u, filepath.Join(o.Out, name))
 			if err != nil {
-				return nil, err
+				return fail(err)
 			}
 			files = append(files, f)
 			delete(want, name)
@@ -189,15 +246,24 @@ func Fetch(o Options) ([]File, error) {
 	for name, u := range want { // the one ZIP
 		f, err := download(get, u, filepath.Join(o.Out, name))
 		if err != nil {
-			return nil, err
+			return fail(err)
 		}
 		files = append(files, f)
-		src, _ := json.MarshalIndent(Source{URL: u, Repo: o.Repo, Tag: o.Tag}, "", "  ")
+		src, _ := json.MarshalIndent(Source{URL: u, Repo: o.Repo, Tag: o.Tag, Commit: commit, Signer: signer}, "", "  ")
 		if err := os.WriteFile(filepath.Join(o.Out, "source.json"), append(src, '\n'), 0o644); err != nil {
-			return nil, err
+			return fail(err)
 		}
 	}
-	return files, nil
+	return files, commit, signer, nil
+}
+
+func getJSON(get func(string) (*http.Response, error), u string, into any) error {
+	res, err := get(u)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	return json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(into)
 }
 
 func download(get func(string) (*http.Response, error), u, file string) (File, error) {

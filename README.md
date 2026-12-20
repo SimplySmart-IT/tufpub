@@ -58,6 +58,9 @@ project, so several repositories can live side by side. An optional
 }
 ```
 
+The same file holds `base_url` (see "What an extension has to provide") and `tag_signers` (see "Checking who
+created the tag").
+
 The default lifetime of the snapshot suits a setup where a scheduled job signs snapshot and timestamp. If a person
 signs the snapshot with each release and only the timestamp is refreshed automatically, give the snapshot the
 lifetime of the targets (`"snapshot": 180`), otherwise it expires two weeks after the last release.
@@ -159,7 +162,7 @@ A release takes three commands and one look at the summary:
 
 ```sh
 # 1. download what was published on Forgejo (token from $FORGEJO_TOKEN, sent to -server only)
-tufpub fetch -server https://git.example.org -source owner/extension -tag 2.1.0 -out in
+tufpub fetch -repo repo -server https://git.example.org -source owner/extension -tag 2.1.0 -out in
 
 # 2. check, show, confirm, sign
 tufpub release -repo repo -from in -key keys/targets.key
@@ -174,6 +177,27 @@ or, if a package is released together with its single extensions, the only one w
 `-asset <name>` names it when neither applies or another one is wanted. It notes in `in/source.json` where the
 archive came from, and it refuses to write into a directory that already holds another ZIP. `release -from in` takes the ZIP, `package.json`, `changelog.xml` and
 `source.json` from that directory; `-zip`, `-package` and `-changelog` name the files one by one instead.
+
+#### Checking who created the tag
+
+If `tufpub.json` lists SSH public keys under `tag_signers`, `fetch` downloads nothing unless the tag of the release
+is an annotated tag signed by one of them (`git tag -s` with `gpg.format = ssh`):
+
+```json
+{
+  "tag_signers": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... releases"]
+}
+```
+
+The entries are the lines of the `.pub` files, as in `authorized_keys`. `fetch` checks the signature itself and
+does not rely on what the server says about it. It then reads `package.json` at the signed commit and notes the
+commit and the fingerprint of the key in `source.json`. Without `tag_signers` it says that the signature was not
+checked. OpenPGP signatures are not supported.
+
+What this does and does not show: the tag with this name was created for this commit by someone who holds one of
+the keys. A release that somebody else attached to a tag of their own is refused. It says nothing about the
+archive, which is built and uploaded after the tag; and that `package.json` is the one of that commit is still the
+server's word. The look at the summary of `release` stays necessary.
 
 With `-from`, the origin of the archive is recorded in `<repo>/sources.json`. That file is not signed and not
 published. It lets a deployment download archives that are not kept in the repository; whatever is downloaded must

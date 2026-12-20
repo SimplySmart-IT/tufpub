@@ -22,6 +22,9 @@ type Config struct {
 	// path a/b.zip is downloaded from <BaseURL>/a/b.zip. It is needed to
 	// write updates.xml.
 	BaseURL string `json:"base_url"`
+	// TagSigners lists the SSH public keys (authorized_keys format) that may
+	// sign the tag of a release. If set, "fetch" refuses any other tag.
+	TagSigners []string `json:"tag_signers"`
 }
 
 // LoadConfig reads <Dir>/tufpub.json; a missing file yields the defaults.
@@ -53,6 +56,7 @@ func (r Repo) LoadConfig() (Config, error) {
 		}
 		cfg.BaseURL = strings.TrimRight(file.BaseURL, "/")
 	}
+	cfg.TagSigners = file.TagSigners
 	if file.Retention != "" {
 		if !ValidRetention(file.Retention) {
 			return cfg, errors.New("tufpub.json: retention must be all, archive or prune")

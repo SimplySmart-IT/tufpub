@@ -360,10 +360,17 @@ func main() {
 		if *server == "" || *source == "" || *tag == "" || *out == "" {
 			fail(fmt.Errorf("fetch needs -server, -source, -tag and -out; the API token is read from the environment variable FORGEJO_TOKEN"))
 		}
-		files, err := forgejo.Fetch(forgejo.Options{Server: *server, Repo: *source, Tag: *tag,
-			Token: os.Getenv("FORGEJO_TOKEN"), Asset: *asset, PreRelease: *pre, Out: *out})
+		cfg, err := tuf.Repo{Dir: *dir}.LoadConfig()
 		fail(err)
-		for _, f := range files {
+		got, err := forgejo.Fetch(forgejo.Options{Server: *server, Repo: *source, Tag: *tag,
+			Token: os.Getenv("FORGEJO_TOKEN"), Asset: *asset, PreRelease: *pre, Out: *out, TagSigners: cfg.TagSigners})
+		fail(err)
+		if got.Commit != "" {
+			fmt.Printf("tag %s is signed by %s, commit %s\n", *tag, got.Signer, got.Commit)
+		} else {
+			fmt.Printf("tag %s: signature NOT checked (no tag_signers in tufpub.json of -repo)\n", *tag)
+		}
+		for _, f := range got.Files {
 			fmt.Printf("%s  %8d  %s\n", f.SHA256, f.Size, filepath.Join(*out, f.Name))
 		}
 
