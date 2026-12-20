@@ -3,6 +3,7 @@ package joomla
 import (
 	"fmt"
 	"path"
+	"strings"
 
 	"tufpub/internal/tuf"
 )
@@ -78,6 +79,27 @@ func NewPlan(archive, packageJSON []byte, existing []tuf.TargetInfo) (Plan, erro
 		p.Warnings = append(p.Warnings, "this is a pre-release ("+v.Stability()+"); sites only see it if their minimum stability allows it")
 	}
 	return p, nil
+}
+
+// AddressWarnings compares the addresses in the manifest with the ones the
+// release is published at. A mismatch does not stop the release, because an
+// old address may be redirected, but sites would not find the update without
+// such a redirect.
+func (p Plan) AddressWarnings(baseURL string, withChangelog bool) []string {
+	var out []string
+	dir := baseURL + "/" + p.Settings.Path
+	found := false
+	for _, u := range p.Manifest.UpdateServers {
+		found = found || u == dir+"/updates.xml"
+	}
+	if !found {
+		out = append(out, fmt.Sprintf("the manifest has no update server %s/updates.xml (it names: %s); installed sites will not find this release unless one of those addresses leads there",
+			dir, strings.Join(p.Manifest.UpdateServers, ", ")))
+	}
+	if c := p.Manifest.ChangelogURL; withChangelog && c != dir+"/changelog.xml" {
+		out = append(out, fmt.Sprintf("the manifest's changelogurl is %q, the changelog is published at %s/changelog.xml", c, dir))
+	}
+	return out
 }
 
 // DiffFiles returns the files only in now and the files only in before.

@@ -291,6 +291,9 @@ func addTarget(targets map[string]*metadata.TargetFiles, t Target) error {
 	if !targetPath.MatchString(t.Path) {
 		return fmt.Errorf("target path %q: only A-Z a-z 0-9 . _ - and / between segments are allowed", t.Path)
 	}
+	if t.Path == "metadata" || strings.HasPrefix(t.Path, "metadata/") {
+		return fmt.Errorf("target path %q: metadata/ is reserved for the TUF metadata on the update host", t.Path)
+	}
 	tf, err := metadata.TargetFile().FromBytes(t.Path, t.Data, "sha256", "sha512")
 	if err != nil {
 		return err

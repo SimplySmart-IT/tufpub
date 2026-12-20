@@ -128,6 +128,29 @@ func signTargets(r tuf.Repo, u tuf.TargetsUpdate, retention, key string, days in
 	fmt.Println("next: tufpub snapshot, then tufpub timestamp")
 }
 
+// updateSources changes <repo>/sources.json, the unsigned note of where each
+// archive came from. A deployment uses it to download archives that are not
+// stored in the repository; what it downloads is checked against the signed
+// hash, so the file needs no signature of its own.
+func updateSources(r tuf.Repo, change func(map[string]forgejo.Source)) {
+	file := filepath.Join(r.Dir, "sources.json")
+	m := map[string]forgejo.Source{}
+	data, err := os.ReadFile(file)
+	if err == nil {
+		fail(json.Unmarshal(data, &m))
+	} else if !os.IsNotExist(err) {
+		fail(err)
+	}
+	before := len(m)
+	change(m)
+	if len(m) == 0 && before == 0 && err != nil {
+		return // nothing recorded and no file yet
+	}
+	out, err := json.MarshalIndent(m, "", "  ")
+	fail(err)
+	fail(os.WriteFile(file, append(out, '\n'), 0o644))
+}
+
 // publishedFile returns the content of a published target from <repo>/targets,
 // or nil if path is not a target. The local copy must match the signed hash.
 func publishedFile(r tuf.Repo, infos []tuf.TargetInfo, path string) []byte {
@@ -182,7 +205,11 @@ func printPlan(r tuf.Repo, p joomla.Plan, baseURL string, add []tuf.Target) {
 			}
 		}
 	}
-	for _, w := range p.Warnings {
+	withChangelog := false
+	for _, t := range add {
+		withChangelog = withChangelog || strings.HasSuffix(t.Path, "/changelog.xml")
+	}
+	for _, w := range append(p.Warnings, p.AddressWarnings(baseURL, withChangelog)...) {
 		fmt.Println("WARNING     " + w)
 	}
 }
@@ -282,19 +309,21 @@ func main() {
 		source := fs.String("source", "", "repository of the extension as owner/name")
 		tag := fs.String("tag", "", "tag of the published release")
 		out := fs.String("out", "", "directory for the downloaded files")
+		asset := fs.String("asset", "", "name of the ZIP asset, if the release has several and no single pkg_ archive")
 		pre := fs.Bool("prerelease", false, "accept a release marked as pre-release")
 		fail(fs.Parse(args))
 		if *server == "" || *source == "" || *tag == "" || *out == "" {
 			fail(fmt.Errorf("fetch needs -server, -source, -tag and -out; the API token is read from the environment variable FORGEJO_TOKEN"))
 		}
 		files, err := forgejo.Fetch(forgejo.Options{Server: *server, Repo: *source, Tag: *tag,
-			Token: os.Getenv("FORGEJO_TOKEN"), PreRelease: *pre, Out: *out})
+			Token: os.Getenv("FORGEJO_TOKEN"), Asset: *asset, PreRelease: *pre, Out: *out})
 		fail(err)
 		for _, f := range files {
 			fmt.Printf("%s  %8d  %s\n", f.SHA256, f.Size, filepath.Join(*out, f.Name))
 		}
 
 	case "release":
+		from := fs.String("from", "", "directory written by fetch; replaces -zip, -package and -changelog")
 		zipFile := fs.String("zip", "", "extension archive to publish")
 		pkgFile := fs.String("package", "package.json", "package.json of the extension, with config.release")
 		changelog := fs.String("changelog", "", "changelog.xml to publish next to updates.xml (optional)")
@@ -304,8 +333,23 @@ func main() {
 		yes := fs.Bool("yes", false, "do not ask for confirmation")
 		dry := fs.Bool("dry-run", false, "show what would be published and stop")
 		fail(fs.Parse(args))
+		var source *forgejo.Source
+		if *from != "" {
+			zips, _ := filepath.Glob(filepath.Join(*from, "*.zip"))
+			if len(zips) != 1 {
+				fail(fmt.Errorf("%s holds %d ZIP files, expected exactly one", *from, len(zips)))
+			}
+			*zipFile, *pkgFile = zips[0], filepath.Join(*from, "package.json")
+			if _, err := os.Stat(filepath.Join(*from, "changelog.xml")); err == nil {
+				*changelog = filepath.Join(*from, "changelog.xml")
+			}
+			if data, err := os.ReadFile(filepath.Join(*from, "source.json")); err == nil {
+				source = new(forgejo.Source)
+				fail(json.Unmarshal(data, source))
+			}
+		}
 		if *zipFile == "" {
-			fail(fmt.Errorf("option -zip is required"))
+			fail(fmt.Errorf("option -from or -zip is required"))
 		}
 		archive, err := os.ReadFile(*zipFile)
 		fail(err)
@@ -350,6 +394,9 @@ func main() {
 			}
 		}
 		signTargets(r, tuf.TargetsUpdate{Add: add}, *retention, *key, *days)
+		if source != nil {
+			updateSources(r, func(m map[string]forgejo.Source) { m[plan.Path] = *source })
+		}
 
 	case "withdraw":
 		key := fs.String("key", "", "private targets key file, or - for standard input")
@@ -385,6 +432,11 @@ func main() {
 			fmt.Println("rewrote    " + path)
 		}
 		signTargets(r, tuf.TargetsUpdate{Remove: fs.Args(), Add: add}, *retention, *key, *days)
+		updateSources(r, func(m map[string]forgejo.Source) {
+			for _, p := range fs.Args() {
+				delete(m, p)
+			}
+		})
 		for _, p := range fs.Args() {
 			file := filepath.Join(r.Dir, "targets", filepath.FromSlash(p))
 			if err := os.Remove(file); err == nil {

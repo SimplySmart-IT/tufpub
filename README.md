@@ -86,6 +86,46 @@ mark is part of the signed metadata, so the update host cannot change it.
 Enforcing it is the client's job: a client must refuse an archived target as
 an update.
 
+## What an extension has to provide
+
+The tool works with ordinary Joomla extension packages. Nothing has to be added to the PHP code. These are the
+conditions; `release` checks them and says which one is not met.
+
+**The archive**
+
+- An installable ZIP with exactly one installation manifest (`<extension ...>`) in its top level.
+- Type `plugin`, `module`, `component`, `package`, `library`, `template` or `file`. A plugin needs the `group`
+  attribute, a package `<packagename>`, a library `<libraryname>`.
+- `<version>` in the form `MAJOR.MINOR.PATCH`, optionally with `alpha`, `beta` or `rc` and a number
+  (see [the rules below](#rules-the-tool-enforces-for-php-tuf)).
+- `<updateservers>` names `<base_url>/<path>/updates.xml`, and `<changelogurl>`, if used, names
+  `<base_url>/<path>/changelog.xml`. `release` warns if they differ, because installed sites look for updates only
+  at the addresses in their manifest.
+
+**The release settings**
+
+- A `package.json` with the section `config.release` ([settings](#releasing-an-extension)) and, if it has a
+  `version`, the same version as the manifest.
+- Printable ASCII in every text of that section.
+- One directory (`path`) per extension. A version, once published, is never published again with other content.
+
+**The changelog (optional)**
+
+- A Joomla `changelog.xml` (`<changelogs><changelog>...`) with an entry for the released version.
+
+**For `fetch` from Forgejo or Gitea**
+
+- A published release (not a draft) whose tag is the version, with the archive as a ZIP asset and, optionally, an
+  asset named `changelog.xml`. A release may carry several ZIP assets, for example a package and its single
+  extensions; `fetch` then takes the one `pkg_` archive, or the one named with `-asset`.
+- `package.json` in the root of the repository at that tag.
+
+**Not supported yet**
+
+- Paid extensions whose download needs a download ID. Everything published is public.
+- A client that verifies the signatures inside Joomla. Until that plugin exists, sites use the published
+  `updates.xml` like any other update server, protected by Joomla's own hash check only.
+
 ### Releasing an extension
 
 A release takes three commands and one look at the summary:
@@ -95,15 +135,23 @@ A release takes three commands and one look at the summary:
 tufpub fetch -server https://git.example.org -source owner/extension -tag 2.1.0 -out in
 
 # 2. check, show, confirm, sign
-tufpub release -repo repo -zip in/plg_content_demo-2.1.0.zip -package in/package.json \
-    -changelog in/changelog.xml -key keys/targets.key
+tufpub release -repo repo -from in -key keys/targets.key
 
 # 3. make it visible
 tufpub snapshot -repo repo -key keys/snapshot.key
 tufpub timestamp -repo repo -key keys/timestamp.key
 ```
 
-`fetch` refuses drafts, and pre-releases unless `-prerelease` is given. It expects exactly one ZIP asset.
+`fetch` refuses drafts, and pre-releases unless `-prerelease` is given. It downloads one ZIP asset: the only one,
+or, if a package is released together with its single extensions, the only one whose name starts with `pkg_`.
+`-asset <name>` names it when neither applies or another one is wanted. It notes in `in/source.json` where the
+archive came from, and it refuses to write into a directory that already holds another ZIP. `release -from in` takes the ZIP, `package.json`, `changelog.xml` and
+`source.json` from that directory; `-zip`, `-package` and `-changelog` name the files one by one instead.
+
+With `-from`, the origin of the archive is recorded in `<repo>/sources.json`. That file is not signed and not
+published. It lets a deployment download archives that are not kept in the repository; whatever is downloaded must
+match the signed length and hash. Target paths must not start with `metadata/`, which is reserved for the metadata
+on the update host.
 
 `release` reads the installation manifest inside the ZIP (type, element, plugin group, client, version) and the
 release settings from the extension's `package.json`:

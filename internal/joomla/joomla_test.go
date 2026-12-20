@@ -3,6 +3,7 @@ package joomla
 import (
 	"archive/zip"
 	"bytes"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -28,7 +29,8 @@ func archive(t *testing.T, files map[string]string) []byte {
 
 const plugin = `<?xml version="1.0"?><extension type="plugin" group="content" method="upgrade">
 <name>plg_content_demo</name><version>VERSION</version>
-<files><folder plugin="demo">services</folder><folder>src</folder></files></extension>`
+<files><folder plugin="demo">services</folder><folder>src</folder></files>
+<updateservers><server type="extension" name="Demo">https://u.example.org/ext/plg_content_demo/updates.xml</server></updateservers></extension>`
 
 const settings = `{"version":"VERSION","config":{"release":{"name":"Demo","path":"ext/plg_content_demo",
 "joomla":["4.4","5","6"],"php_minimum":"8.1"}}}`
@@ -41,17 +43,17 @@ func TestReadManifest(t *testing.T) {
 		want            Manifest
 	}{
 		{"plugin", "demo.xml", at(plugin, "1.2.3"),
-			Manifest{"plugin", "demo", "content", "site", "1.2.3", "plg_content_demo"}},
+			Manifest{"plugin", "demo", "content", "site", "1.2.3", "plg_content_demo", []string{"https://u.example.org/ext/plg_content_demo/updates.xml"}, ""}},
 		{"admin module", "mod_x.xml", `<extension type="module" client="administrator"><name>mod_x</name><version>1.0.0</version><files><filename module="mod_x">mod_x.php</filename></files></extension>`,
-			Manifest{"module", "mod_x", "", "administrator", "1.0.0", "mod_x"}},
+			Manifest{"module", "mod_x", "", "administrator", "1.0.0", "mod_x", nil, ""}},
 		{"component", "demo.xml", `<extension type="component"><name>COM_DEMO</name><version>1.0.0</version></extension>`,
-			Manifest{"component", "com_demo", "", "administrator", "1.0.0", "COM_DEMO"}},
+			Manifest{"component", "com_demo", "", "administrator", "1.0.0", "COM_DEMO", nil, ""}},
 		{"package", "pkg_demo.xml", `<extension type="package"><name>Demo</name><packagename>demo</packagename><version>1.0.0</version></extension>`,
-			Manifest{"package", "pkg_demo", "", "site", "1.0.0", "Demo"}},
+			Manifest{"package", "pkg_demo", "", "site", "1.0.0", "Demo", nil, ""}},
 	}
 	for _, c := range cases {
 		got, files, err := ReadManifest(archive(t, map[string]string{c.file: c.xml, "src/a.php": "", "other.xml": "<form/>"}))
-		if err != nil || got != c.want || len(files) != 3 {
+		if err != nil || !reflect.DeepEqual(got, c.want) || len(files) != 3 {
 			t.Errorf("%s: got %+v, %d files, err %v", c.name, got, len(files), err)
 		}
 	}
@@ -97,6 +99,12 @@ func TestPlanAndUpdatesXML(t *testing.T) {
 	p1, err := plan("1.0.0", nil)
 	if err != nil || p1.Path != "ext/plg_content_demo/plg_content_demo-1.0.0.zip" || p1.Previous != nil {
 		t.Fatalf("first release: %+v %v", p1, err)
+	}
+	if w := p1.AddressWarnings("https://u.example.org", false); len(w) != 0 {
+		t.Errorf("unexpected warnings: %v", w)
+	}
+	if w := p1.AddressWarnings("https://other.example.org", true); len(w) != 2 {
+		t.Errorf("expected two address warnings, got %v", w)
 	}
 	published := []tuf.TargetInfo{info(p1, true)}
 	if _, err := plan("1.0.0", published); err == nil {

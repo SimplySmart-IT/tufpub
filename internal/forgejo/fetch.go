@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -31,8 +32,17 @@ type Options struct {
 	Repo       string // owner/name
 	Tag        string
 	Token      string // API token, may be empty for public repositories
+	Asset      string // name of the ZIP asset; needed only if the choice is not clear
 	PreRelease bool   // also accept a release marked as pre-release
 	Out        string // directory the files are written to
+}
+
+// Source says where an archive was downloaded from. Fetch writes it as
+// source.json next to the archive.
+type Source struct {
+	URL  string `json:"url"`
+	Repo string `json:"repo"`
+	Tag  string `json:"tag"`
 }
 
 // File is one downloaded file.
@@ -42,7 +52,39 @@ type File struct {
 	SHA256 string
 }
 
-// Fetch downloads the single ZIP asset, changelog.xml if the release has one,
+// pickZip chooses the archive to publish among the ZIP assets of a release:
+// the one named by asset, else the only one, else the only one whose name
+// starts with pkg_ (a package released together with its single extensions).
+func pickZip(names []string, asset string) (string, error) {
+	sort.Strings(names)
+	list := strings.Join(names, ", ")
+	if asset != "" {
+		for _, n := range names {
+			if n == asset {
+				return n, nil
+			}
+		}
+		return "", fmt.Errorf("the release has no ZIP asset %q (it has: %s)", asset, list)
+	}
+	if len(names) == 1 {
+		return names[0], nil
+	}
+	var pkgs []string
+	for _, n := range names {
+		if strings.HasPrefix(n, "pkg_") {
+			pkgs = append(pkgs, n)
+		}
+	}
+	if len(pkgs) == 1 {
+		return pkgs[0], nil
+	}
+	if len(names) == 0 {
+		return "", fmt.Errorf("the release has no ZIP asset")
+	}
+	return "", fmt.Errorf("the release has %d ZIP assets and no single pkg_ archive; name one with -asset (%s)", len(names), list)
+}
+
+// Fetch downloads one ZIP asset (see pickZip), changelog.xml if the release has one,
 // and package.json as of the tag. Drafts are refused: only what was published
 // on the server can be released. The token is sent to Server only.
 func Fetch(o Options) ([]File, error) {
@@ -107,25 +149,31 @@ func Fetch(o Options) ([]File, error) {
 		return nil, fmt.Errorf("release %s is marked as pre-release; pass -prerelease to accept it", o.Tag)
 	}
 	want := map[string]string{} // file name -> address
-	zips := 0
+	zips := map[string]string{}
+	var names []string
 	for _, a := range rel.Assets {
-		if !assetName.MatchString(a.Name) {
-			return nil, fmt.Errorf("asset name %q is not accepted", a.Name)
-		}
 		if strings.HasSuffix(strings.ToLower(a.Name), ".zip") {
-			zips++
-			want[a.Name] = a.URL
+			zips[a.Name] = a.URL
+			names = append(names, a.Name)
 		} else if a.Name == "changelog.xml" {
 			want[a.Name] = a.URL
 		}
 	}
-	if zips != 1 {
-		return nil, fmt.Errorf("release %s has %d ZIP assets, expected exactly one", o.Tag, zips)
+	chosen, err := pickZip(names, o.Asset)
+	if err != nil {
+		return nil, fmt.Errorf("release %s: %w", o.Tag, err)
 	}
+	if !assetName.MatchString(chosen) {
+		return nil, fmt.Errorf("asset name %q is not accepted", chosen)
+	}
+	want[chosen] = zips[chosen]
 	want["package.json"] = api + "/raw/package.json?ref=" + url.QueryEscape(o.Tag)
 
 	if err := os.MkdirAll(o.Out, 0o755); err != nil {
 		return nil, err
+	}
+	if old, _ := filepath.Glob(filepath.Join(o.Out, "*.zip")); len(old) > 1 || (len(old) == 1 && filepath.Base(old[0]) != chosen) {
+		return nil, fmt.Errorf("%s already holds another ZIP file; use an empty directory", o.Out)
 	}
 	var files []File
 	for _, name := range []string{"package.json", "changelog.xml"} {
@@ -144,6 +192,10 @@ func Fetch(o Options) ([]File, error) {
 			return nil, err
 		}
 		files = append(files, f)
+		src, _ := json.MarshalIndent(Source{URL: u, Repo: o.Repo, Tag: o.Tag}, "", "  ")
+		if err := os.WriteFile(filepath.Join(o.Out, "source.json"), append(src, '\n'), 0o644); err != nil {
+			return nil, err
+		}
 	}
 	return files, nil
 }

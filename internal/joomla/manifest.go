@@ -20,6 +20,10 @@ type Manifest struct {
 	Client  string // site or administrator
 	Version string
 	Name    string // <name> of the manifest
+	// UpdateServers are the addresses in <updateservers>, ChangelogURL is
+	// <changelogurl>; a site only finds updates published at these addresses.
+	UpdateServers []string
+	ChangelogURL  string
 }
 
 // PackageName is the conventional file name stem, e.g. plg_content_demo.
@@ -39,14 +43,16 @@ func (m Manifest) PackageName() string {
 
 type xmlManifest struct {
 	XMLName     xml.Name
-	Type        string `xml:"type,attr"`
-	Group       string `xml:"group,attr"`
-	Client      string `xml:"client,attr"`
-	Name        string `xml:"name"`
-	Version     string `xml:"version"`
-	Element     string `xml:"element"`
-	PackageName string `xml:"packagename"`
-	LibraryName string `xml:"libraryname"`
+	Type        string   `xml:"type,attr"`
+	Group       string   `xml:"group,attr"`
+	Client      string   `xml:"client,attr"`
+	Name        string   `xml:"name"`
+	Version     string   `xml:"version"`
+	Element     string   `xml:"element"`
+	PackageName string   `xml:"packagename"`
+	LibraryName string   `xml:"libraryname"`
+	Changelog   string   `xml:"changelogurl"`
+	Servers     []string `xml:"updateservers>server"`
 	Files       struct {
 		Items []struct {
 			Plugin string `xml:"plugin,attr"`
@@ -103,6 +109,10 @@ func ReadManifest(archive []byte) (Manifest, []string, error) {
 
 func fromXML(x xmlManifest, fileStem string) (Manifest, error) {
 	m := Manifest{Type: x.Type, Client: "site", Version: strings.TrimSpace(x.Version), Name: strings.TrimSpace(x.Name)}
+	m.ChangelogURL = strings.TrimSpace(x.Changelog)
+	for _, u := range x.Servers {
+		m.UpdateServers = append(m.UpdateServers, strings.TrimSpace(u))
+	}
 	lower := strings.ToLower(strings.ReplaceAll(m.Name, " ", "_"))
 	explicit := strings.TrimSpace(x.Element)
 	switch x.Type {
