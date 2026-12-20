@@ -60,6 +60,8 @@ release, withdraw, changelog and targets sign snapshot and timestamp as well.
 With -keepass-db and -keepass-entry (or $TUFPUB_KEEPASS_DB, $TUFPUB_KEEPASS_ENTRY)
 the passphrase of the keys comes from that KeePassXC entry; without -keys the
 keys are read from its attachments too. Only the master password is typed.
+With -keepass-token (or $TUFPUB_KEEPASS_TOKEN_ENTRY) the Forgejo API token is the
+password of that entry of the same database, unless $FORGEJO_TOKEN is set.
 Private keys are read from a file, or from standard input when the path is "-".
 The passphrase of an encrypted key is asked on the terminal, never read from
 standard input or the environment. "keygen -plain" writes an unencrypted key
@@ -107,6 +109,7 @@ var keysDir string
 // as attachments, the key files (-keepass-db, -keepass-entry).
 var (
 	kpDB, kpEntry string
+	kpToken       string // entry whose password is the Forgejo API token (-keepass-token)
 	kp            *keepass.Client
 	kpAsked       bool // the passphrase of the entry was fetched already
 )
@@ -116,12 +119,18 @@ const inKeePass = "keepass:"
 
 // keepassClient returns the client for the configured entry, or nil.
 func keepassClient() *keepass.Client {
-	if kpDB == "" && kpEntry == "" {
-		return nil
+	if kpEntry == "" && (kpDB == "" || kpToken != "") {
+		return nil // no KeePassXC, or only the API token comes from it
 	}
-	if kpDB == "" || kpEntry == "" {
+	if kpDB == "" {
 		fail(fmt.Errorf("KeePassXC needs both the database and the entry (-keepass-db, -keepass-entry)"))
 	}
+	return keepassDB()
+}
+
+// keepassDB returns the one client for the database, so that its master
+// password is asked once, whatever is read from it.
+func keepassDB() *keepass.Client {
 	if kp == nil || kp.DB != kpDB || kp.Entry != kpEntry {
 		kp, kpAsked = &keepass.Client{DB: kpDB, Entry: kpEntry, Options: strings.Fields(os.Getenv("TUFPUB_KEEPASS_OPTIONS")),
 			Master: func() ([]byte, error) {
@@ -134,6 +143,20 @@ func keepassClient() *keepass.Client {
 			}}, false
 	}
 	return kp
+}
+
+// forgejoToken returns the API token for Forgejo: $FORGEJO_TOKEN if set, else
+// the password of the KeePassXC entry named with -keepass-token, else none.
+func forgejoToken() string {
+	if t := os.Getenv("FORGEJO_TOKEN"); t != "" || kpToken == "" {
+		return t
+	}
+	if kpDB == "" {
+		fail(fmt.Errorf("-keepass-token needs the database it is in (-keepass-db)"))
+	}
+	t, err := keepassDB().Password(kpToken)
+	fail(err)
+	return string(t)
 }
 
 // keyFor returns the key to sign role with: the file named with -key or
@@ -240,7 +263,7 @@ func doFetch(r tuf.Repo, server, source, tag, asset, out string, pre bool) {
 		fail(fmt.Errorf("option -server is required, or server in tufpub.json"))
 	}
 	got, err := forgejo.Fetch(forgejo.Options{Server: server, Repo: source, Tag: tag,
-		Token: os.Getenv("FORGEJO_TOKEN"), Asset: asset, PreRelease: pre, Out: out, TagSigners: cfg.TagSigners})
+		Token: forgejoToken(), Asset: asset, PreRelease: pre, Out: out, TagSigners: cfg.TagSigners})
 	fail(err)
 	if got.Commit != "" {
 		fmt.Printf("tag %s is signed by %s, commit %s\n", tag, got.Signer, got.Commit)
@@ -424,6 +447,11 @@ func run(cmd string, args []string) {
 	if kpEntry == "" {
 		kpEntry = os.Getenv("TUFPUB_KEEPASS_ENTRY")
 	}
+	if kpToken == "" {
+		kpToken = os.Getenv("TUFPUB_KEEPASS_TOKEN_ENTRY")
+	}
+	fs.StringVar(&kpToken, "keepass-token", kpToken,
+		"entry in the KeePassXC database whose password is the Forgejo API token, used when $FORGEJO_TOKEN is not set (default: $TUFPUB_KEEPASS_TOKEN_ENTRY)")
 	fs.StringVar(&kpDB, "keepass-db", kpDB, "KeePassXC database with the passphrase of the keys (default: $TUFPUB_KEEPASS_DB)")
 	fs.StringVar(&kpEntry, "keepass-entry", kpEntry,
 		"entry in that database: its password is the passphrase; without -keys the keys are read from its attachments <role>.key (default: $TUFPUB_KEEPASS_ENTRY)")
@@ -555,7 +583,7 @@ func run(cmd string, args []string) {
 		pre := fs.Bool("prerelease", false, "accept a release marked as pre-release")
 		fail(fs.Parse(args))
 		if *source == "" || *tag == "" || *out == "" {
-			fail(fmt.Errorf("fetch needs -source, -tag and -out; the API token is read from the environment variable FORGEJO_TOKEN"))
+			fail(fmt.Errorf("fetch needs -source, -tag and -out; the API token is read from the environment variable FORGEJO_TOKEN or the KeePassXC entry -keepass-token"))
 		}
 		doFetch(tuf.Repo{Dir: *dir}, *server, *source, *tag, *asset, *out, *pre)
 
@@ -570,7 +598,7 @@ func run(cmd string, args []string) {
 		dry := fs.Bool("dry-run", false, "show what would be published and stop")
 		fail(fs.Parse(args))
 		if *source == "" || *tag == "" {
-			fail(fmt.Errorf("publish needs -source and -tag; the API token is read from the environment variable FORGEJO_TOKEN"))
+			fail(fmt.Errorf("publish needs -source and -tag; the API token is read from the environment variable FORGEJO_TOKEN or the KeePassXC entry -keepass-token"))
 		}
 		tmp, err := os.MkdirTemp("", "tufpub-")
 		fail(err)

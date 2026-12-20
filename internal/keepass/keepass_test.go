@@ -81,3 +81,22 @@ func TestNoPassword(t *testing.T) {
 		t.Error("a database with a password and no way to ask must fail")
 	}
 }
+
+func TestPasswordOfAnotherEntry(t *testing.T) {
+	asked, last := 0, ""
+	c := &Client{DB: "db.kdbx", Entry: "keys", Master: func() ([]byte, error) { asked++; return []byte("m"), nil }}
+	c.run = func(stdin []byte, args ...string) ([]byte, []byte, error) {
+		last = strings.Join(args, " ")
+		return []byte("value\n"), nil, nil
+	}
+	if _, err := c.Passphrase(); err != nil || !strings.HasSuffix(last, "db.kdbx keys") {
+		t.Fatalf("passphrase: %v, call %q", err, last)
+	}
+	tok, err := c.Password("forgejo/token")
+	if err != nil || string(tok) != "value" || !strings.HasSuffix(last, "db.kdbx forgejo/token") {
+		t.Fatalf("token %q %v, call %q", tok, err, last)
+	}
+	if asked != 1 {
+		t.Errorf("master password asked %d times", asked)
+	}
+}

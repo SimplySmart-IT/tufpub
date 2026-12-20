@@ -91,13 +91,20 @@ func (c *Client) call(command string, flags []string, extra ...string) ([]byte, 
 
 // Passphrase returns the password of the entry.
 func (c *Client) Passphrase() ([]byte, error) {
-	out, err := c.call("show", []string{"--show-protected", "--attributes", "Password"}, c.Entry)
+	return c.Password(c.Entry)
+}
+
+// Password returns the password of any entry of the database, for example
+// an API token kept next to the keys. The master password is asked once for
+// all calls of one Client.
+func (c *Client) Password(entry string) ([]byte, error) {
+	out, err := c.call("show", []string{"--show-protected", "--attributes", "Password"}, entry)
 	if err != nil {
 		return nil, err
 	}
 	p := bytes.TrimRight(out, "\r\n")
 	if len(p) == 0 {
-		return nil, fmt.Errorf("the KeePassXC entry %s has no password", c.Entry)
+		return nil, fmt.Errorf("the KeePassXC entry %s has no password", entry)
 	}
 	return p, nil
 }

@@ -37,3 +37,22 @@ func TestStateLists(t *testing.T) {
 		t.Errorf("extensions: %v", got)
 	}
 }
+
+func TestRememberAndOptions(t *testing.T) {
+	list := []uiSettings{{Dir: "/a", Keys: "/ka"}, {Dir: "/b", KeepassDB: "/db", KeepassEntry: "e"}}
+	list = remember(list, uiSettings{Dir: "/b", Keys: "/kb"})
+	if len(list) != 2 || list[0].Dir != "/b" || list[0].Keys != "/kb" || list[0].KeepassDB != "" || list[1].Dir != "/a" {
+		t.Errorf("remember: %+v", list)
+	}
+	// empty settings are passed on as empty options, so the environment cannot fill them in
+	got := uiSettings{Dir: "/a"}.options()
+	want := []string{"-repo", "/a", "-keys", "", "-keepass-db", "", "-keepass-entry", "", "-keepass-token", ""}
+	if len(got) != len(want) {
+		t.Fatalf("options: %q", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("options: %q, want %q", got, want)
+		}
+	}
+}

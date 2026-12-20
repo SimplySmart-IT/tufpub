@@ -57,6 +57,7 @@ timestamp  v212   6 days left
   Withdraw an archive
   Renew snapshot and timestamp
   Published files
+  Switch repository
 ```
 
 The panel shows when each role expires: yellow in the last fifth of its lifetime, red once expired. In a directory
@@ -68,8 +69,18 @@ prompts, the summary of a release and the confirmation by typing the version are
 command line. Withdrawing asks once more in the menu, because `withdraw` itself does not.
 
 Where the keys come from is taken from `-keys`, `-keepass-db` and `-keepass-entry` or their environment
-variables, as for every command. Keys: `↑`/`↓` choose, `Enter` run, `Esc` back, `r` reload, `T` switch between
-the two color themes (`TUFPUB_THEME=purple` or `classic` sets the one to start with), `q` quit.
+variables, as for every command.
+
+**Several repositories.** "Switch repository" (`s`) opens another directory, with its own keys directory,
+KeePassXC entry and token entry. The menu remembers these settings per directory in `~/.config/tufpub/repositories.json` (paths
+and the name of the entry, never a key or a passphrase): `Tab` in the directory field goes through the
+repositories opened before and fills in their settings, and `tufpub` started in a known directory without key
+settings in the environment uses the remembered ones. Commands started from the menu get the settings of the
+repository shown, not those of the environment the menu was started in.
+
+Keys: `↑`/`↓` choose, `Enter` run, `Esc` back, `s` switch repository, `r` reload, `T` switch between the two
+color themes (`TUFPUB_THEME=purple` or `classic` sets the one to start with), `q` quit. The menu fills the
+terminal.
 
 ### Private keys
 
@@ -132,6 +143,8 @@ export TUFPUB_KEEPASS_DB=~/Passwords.kdbx
 export TUFPUB_KEEPASS_ENTRY=tufpub/<repository name>
 # only if the database needs more than its password, e.g. a key file:
 # export TUFPUB_KEEPASS_OPTIONS="--key-file /path/to/file"
+# optional: the API token of the Forgejo server is the password of this entry of the same database
+# export TUFPUB_KEEPASS_TOKEN_ENTRY=forgejo/read-token
 ```
 
 `-keepass-db` and `-keepass-entry` do the same on a single call. `keepassxc-cli`, which comes with KeePassXC, must
@@ -271,9 +284,11 @@ export TUFPUB_KEYS=~/keys/updates        # or -keys <dir> on every call
 tufpub publish -repo repo -source owner/extension -tag 2.1.0
 ```
 
-`publish` downloads the release (token from `$FORGEJO_TOKEN`, sent to the server only; the server comes from
-`-server` or from `"server": "https://git.example.org"` in `tufpub.json`), checks it, shows what would be
-published, asks for the version as confirmation, and signs targets, snapshot and timestamp. `-dry-run` stops after
+`publish` downloads the release. The API token for that comes from `$FORGEJO_TOKEN`. If that variable is not
+set, it can come from KeePassXC: `-keepass-token <entry>` (or `$TUFPUB_KEEPASS_TOKEN_ENTRY`) gives the path of an
+entry in the database, for example `forgejo/read-token`, and the password of that entry is the token. The token
+is sent to that server only. The server comes from `-server` or from `"server": "https://git.example.org"` in
+`tufpub.json`. `publish` then checks the release, shows what would be published, asks for the version as confirmation, and signs targets, snapshot and timestamp. `-dry-run` stops after
 the summary.
 
 The same in single steps, for example to look at the downloaded files first or to sign the roles on different

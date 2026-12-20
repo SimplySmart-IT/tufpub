@@ -9,6 +9,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"image/color"
 	"io"
@@ -156,9 +157,41 @@ type uiAction struct {
 	Args             func(f []uiField, picked string) []string // arguments of the command to run
 	Show             bool                                      // show Pick as a plain list, run nothing
 	Confirm          string                                    // question asked before the command runs, about the picked line
+	Apply            func(m *uiModel, f []uiField) error       // or: change the menu itself, run nothing
 }
 
 func uiActions(s uiState) []uiAction {
+	return append(uiCommands(s), uiSwitch)
+}
+
+// uiSwitch opens another repository in the menu, with its own key settings.
+var uiSwitch = uiAction{
+	Key: "switch", Label: "Switch repository",
+	Hint: "open another directory, with its own keys",
+	Apply: func(m *uiModel, f []uiField) error {
+		next := uiSettings{Dir: expandHome(f[0].Value), Keys: expandHome(f[1].Value), KeepassDB: expandHome(f[2].Value), KeepassEntry: f[3].Value,
+			KeepassToken: f[4].Value}
+		abs, err := filepath.Abs(next.Dir)
+		if err != nil {
+			return err
+		}
+		if st, err := os.Stat(abs); err != nil || !st.IsDir() {
+			return fmt.Errorf("%s is not a directory", abs)
+		}
+		if (next.KeepassEntry != "" || next.KeepassToken != "") && next.KeepassDB == "" {
+			return fmt.Errorf("a KeePassXC entry needs the database it is in")
+		}
+		if next.KeepassDB != "" && next.KeepassEntry == "" && next.KeepassToken == "" {
+			return fmt.Errorf("the KeePassXC database needs an entry: for the keys, the token, or both")
+		}
+		next.Dir = abs
+		m.open(next)
+		m.flash, m.flashOK = "Now in "+abs, true
+		return nil
+	},
+}
+
+func uiCommands(s uiState) []uiAction {
 	if !s.initialised {
 		return []uiAction{{
 			Key: "setup", Label: "Set up this repository",
@@ -241,8 +274,8 @@ const (
 
 type uiModel struct {
 	repo    tuf.Repo
-	global  []string // options handed on to every command: -repo, -keys, -keepass-*
-	keys    string   // where the keys come from, for display
+	set     uiSettings // the repository and where its keys come from
+	known   []uiSettings
 	styles  uiStyles
 	state   uiState
 	screen  int
@@ -284,7 +317,13 @@ func (c *uiCommand) Run() error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "\n$ tufpub %s\n\n", strings.Join(c.args, " "))
+	shown := make([]string, len(c.args))
+	for i, a := range c.args {
+		if shown[i] = a; a == "" || strings.ContainsAny(a, " \t'\"") {
+			shown[i] = fmt.Sprintf("%q", a)
+		}
+	}
+	fmt.Fprintf(c.out, "\n$ tufpub %s\n\n", strings.Join(shown, " "))
 	cmd := exec.Command(self, c.args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.out, c.errw
 	err = cmd.Run()
@@ -298,7 +337,7 @@ func (c *uiCommand) Run() error {
 
 func (m uiModel) start(args []string) (uiModel, tea.Cmd) {
 	label := m.action.Label
-	full := append([]string{args[0]}, m.global...)
+	full := append([]string{args[0]}, m.set.options()...)
 	full = append(full, args[1:]...)
 	m.screen, m.flash = uiMenu, ""
 	return m, tea.Exec(&uiCommand{args: full}, func(err error) tea.Msg { return uiDoneMsg{label: label, err: err} })
@@ -310,7 +349,7 @@ func (m uiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 	case uiDoneMsg:
 		m.state = loadState(m.repo)
-		m.cursor = min(m.cursor, len(uiActions(m.state)))
+		m.cursor = min(m.cursor, len(uiActions(m.state))-1)
 		if msg.err != nil {
 			m.flash, m.flashOK = msg.label+": failed ("+msg.err.Error()+")", false
 		} else {
@@ -355,6 +394,9 @@ func (m uiModel) menuKey(key string) (tea.Model, tea.Cmd) {
 		m.cursor = (m.cursor + 1) % len(actions)
 	case "r":
 		m.state, m.flash = loadState(m.repo), ""
+	case "s":
+		m.cursor = len(actions) - 1
+		return m.menuKey("enter")
 	case "T":
 		next := "classic"
 		if m.styles.name == "classic" {
@@ -365,6 +407,19 @@ func (m uiModel) menuKey(key string) (tea.Model, tea.Cmd) {
 		m.action = actions[m.cursor]
 		m.flash = ""
 		switch {
+		case m.action.Key == "switch":
+			var dirs []string
+			for _, k := range m.known {
+				dirs = append(dirs, k.Dir)
+			}
+			m.fields = []uiField{
+				{Label: "Directory", Hint: "directory of the repository; Tab goes through the ones opened before", Suggest: dirs},
+				{Label: "Keys directory", Hint: "directory with the key files; empty if the keys are in KeePassXC only", Optional: true},
+				{Label: "KeePassXC database", Hint: "database with the passphrase of the keys; empty for none", Optional: true},
+				{Label: "KeePassXC entry", Hint: "entry with the passphrase of the keys, e.g. tufpub/updates.example.org", Optional: true},
+				{Label: "KeePassXC token", Hint: "entry whose password is the Forgejo API token; empty to use $FORGEJO_TOKEN", Optional: true},
+			}
+			m.focus, m.suggest, m.screen = 0, -1, uiForm
 		case m.action.Fields != nil:
 			m.fields, m.focus, m.suggest, m.screen = m.action.Fields(m.state), 0, -1, uiForm
 		case m.action.Pick != nil:
@@ -392,6 +447,11 @@ func (m uiModel) formKey(key, text string) (tea.Model, tea.Cmd) {
 		if len(f.Suggest) > 0 {
 			m.suggest = (m.suggest + 1) % len(f.Suggest)
 			f.Value = f.Suggest[m.suggest]
+			if m.action.Key == "switch" {
+				// a repository opened before brings its key settings along
+				known := m.known[m.suggest]
+				m.fields[1].Value, m.fields[2].Value, m.fields[3].Value, m.fields[4].Value = known.Keys, known.KeepassDB, known.KeepassEntry, known.KeepassToken
+			}
 		} else {
 			m.focus, m.suggest = (m.focus+1)%len(m.fields), -1
 		}
@@ -404,6 +464,14 @@ func (m uiModel) formKey(key, text string) (tea.Model, tea.Cmd) {
 		}
 		for i := range m.fields {
 			m.fields[i].Value = strings.TrimSpace(m.fields[i].Value)
+		}
+		if m.action.Apply != nil {
+			if err := m.action.Apply(&m, m.fields); err != nil {
+				m.flash, m.flashOK = err.Error(), false
+				return m, nil
+			}
+			m.screen = uiMenu
+			return m, nil
 		}
 		return m.start(m.action.Args(m.fields, ""))
 	case "space":
@@ -479,7 +547,7 @@ func (m uiModel) View() tea.View {
 			}
 		}
 		b.WriteString("\n" + m.viewFlash())
-		b.WriteString(st.dim.Render("↑/↓ choose · Enter run · r reload · T theme · q quit"))
+		b.WriteString(st.dim.Render("↑/↓ choose · Enter run · s switch repository · r reload · T theme · q quit"))
 	case uiForm:
 		b.WriteString(st.title.Render(m.action.Label) + "\n\n")
 		width := 0
@@ -506,7 +574,7 @@ func (m uiModel) View() tea.View {
 			}
 		}
 		b.WriteString("\n" + m.viewFlash())
-		b.WriteString(st.dim.Render("↑/↓ field · Space switch · Tab suggestion · Enter run · Esc back"))
+		b.WriteString(st.dim.Render("↑/↓ field · Space switch · Tab suggestion · Enter confirm · Esc back"))
 	case uiPick:
 		b.WriteString(st.title.Render(m.action.Label) + st.dim.Render(fmt.Sprintf("  %d", len(m.list))) + "\n\n")
 		rows := m.rows()
@@ -530,9 +598,10 @@ func (m uiModel) View() tea.View {
 		b.WriteString(st.dim.Render("y yes · n no"))
 	}
 
+	// the whole terminal, like a full-screen program
 	frame := st.frame
-	if m.width > 4 {
-		frame = frame.Width(min(m.width, 100))
+	if m.width > 4 && m.height > 2 {
+		frame = frame.Width(m.width).Height(m.height)
 	}
 	v := tea.NewView(frame.Render(b.String()))
 	v.AltScreen = true
@@ -561,7 +630,10 @@ func (m uiModel) viewState() string {
 	if s.config.BaseURL != "" {
 		line("Published", s.config.BaseURL)
 	}
-	line("Keys", m.keys)
+	line("Keys", m.set.keysLabel())
+	if m.set.KeepassToken != "" {
+		line("API token", "KeePassXC entry "+m.set.KeepassToken+" (unless $FORGEJO_TOKEN is set)")
+	}
 	b.WriteString("\n")
 
 	switch {
@@ -591,27 +663,108 @@ func (m uiModel) viewState() string {
 	return b.String()
 }
 
-// runUI starts the menu for the repository in dir.
-func runUI(dir string) error {
-	global := []string{"-repo", dir}
-	keys := "not set: every command asks for -key (set $TUFPUB_KEYS or the KeePassXC variables)"
-	if keysDir != "" {
-		global = append(global, "-keys", keysDir)
-		keys = "directory " + keysDir
+// uiSettings is one repository and where its keys come from. The menu
+// remembers them per directory in <user config>/tufpub/repositories.json:
+// paths and the name of an entry, never a key or a passphrase.
+type uiSettings struct {
+	Dir          string `json:"dir"`
+	Keys         string `json:"keys,omitempty"`
+	KeepassDB    string `json:"keepass_db,omitempty"`
+	KeepassEntry string `json:"keepass_entry,omitempty"`
+	KeepassToken string `json:"keepass_token,omitempty"` // entry with the Forgejo API token
+}
+
+// options are handed to every command. All of them are always given, empty
+// ones too, so that a command started for another repository does not fall
+// back to the environment variables of the one the menu was started in.
+func (u uiSettings) options() []string {
+	return []string{"-repo", u.Dir, "-keys", u.Keys, "-keepass-db", u.KeepassDB, "-keepass-entry", u.KeepassEntry,
+		"-keepass-token", u.KeepassToken}
+}
+
+func (u uiSettings) keysLabel() string {
+	keepass := u.KeepassDB != "" && u.KeepassEntry != ""
+	switch {
+	case u.Keys != "" && keepass:
+		return "directory " + u.Keys + ", passphrase from KeePassXC entry " + u.KeepassEntry
+	case u.Keys != "":
+		return "directory " + u.Keys
+	case keepass:
+		return "KeePassXC entry " + u.KeepassEntry
 	}
-	if kpDB != "" && kpEntry != "" {
-		global = append(global, "-keepass-db", kpDB, "-keepass-entry", kpEntry)
-		if keysDir == "" {
-			keys = "KeePassXC entry " + kpEntry
-		} else {
-			keys += ", passphrase from KeePassXC entry " + kpEntry
+	return "not set (s sets them; signing fails without)"
+}
+
+func expandHome(p string) string {
+	if home, err := os.UserHomeDir(); err == nil && (p == "~" || strings.HasPrefix(p, "~/")) {
+		return filepath.Join(home, p[1:])
+	}
+	return p
+}
+
+func settingsFile() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "tufpub", "repositories.json")
+}
+
+// loadSettings returns the remembered repositories, the one used last first.
+func loadSettings(file string) []uiSettings {
+	var list []uiSettings
+	if data, err := os.ReadFile(file); err == nil {
+		_ = json.Unmarshal(data, &list)
+	}
+	return list
+}
+
+// remember puts u first in the list and drops an older note of its directory.
+func remember(list []uiSettings, u uiSettings) []uiSettings {
+	out := []uiSettings{u}
+	for _, k := range list {
+		if k.Dir != u.Dir {
+			out = append(out, k)
 		}
 	}
-	repo := tuf.Repo{Dir: dir}
-	if abs, err := filepath.Abs(dir); err == nil {
-		repo.Dir = abs
+	return out
+}
+
+// saveSettings writes the list; errors are ignored, it is only a convenience.
+func saveSettings(file string, list []uiSettings) {
+	if file == "" {
+		return
 	}
-	m := uiModel{repo: repo, global: global, keys: keys, styles: newStyles(os.Getenv("TUFPUB_THEME")), state: loadState(repo)}
+	if data, err := json.MarshalIndent(list, "", "  "); err == nil && os.MkdirAll(filepath.Dir(file), 0o700) == nil {
+		_ = os.WriteFile(file, append(data, '\n'), 0o600)
+	}
+}
+
+// open makes u the repository of the menu and remembers it.
+func (m *uiModel) open(u uiSettings) {
+	m.set, m.repo = u, tuf.Repo{Dir: u.Dir}
+	m.state, m.cursor = loadState(m.repo), 0
+	m.known = remember(m.known, u)
+	saveSettings(settingsFile(), m.known)
+}
+
+// runUI starts the menu for the repository in dir. Key settings given by an
+// option or the environment win; without any, those remembered for the
+// directory are used.
+func runUI(dir string) error {
+	u := uiSettings{Dir: dir, Keys: keysDir, KeepassDB: kpDB, KeepassEntry: kpEntry, KeepassToken: kpToken}
+	if abs, err := filepath.Abs(dir); err == nil {
+		u.Dir = abs
+	}
+	m := uiModel{known: loadSettings(settingsFile()), styles: newStyles(os.Getenv("TUFPUB_THEME"))}
+	if u.Keys == "" && u.KeepassDB == "" && u.KeepassEntry == "" && u.KeepassToken == "" {
+		for _, k := range m.known {
+			if k.Dir == u.Dir {
+				u = k
+			}
+		}
+	}
+	m.open(u)
 	_, err := tea.NewProgram(m).Run()
 	return err
 }
