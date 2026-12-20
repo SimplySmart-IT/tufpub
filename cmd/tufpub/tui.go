@@ -29,17 +29,19 @@ import (
 
 // uiTheme holds the colors of the menu; they work on dark and light terminals.
 type uiTheme struct {
-	Accent, Highlight, OK, Bad, Warn, Dim color.Color
+	Accent, Highlight, OK, Bad, Warn, Dim, Field color.Color
 }
 
 var uiThemes = map[string]uiTheme{
 	"purple": {
 		Accent: lipgloss.Color("#9d6bff"), Highlight: lipgloss.Color("#f07cd8"), OK: lipgloss.Color("#6fdcb0"),
 		Bad: lipgloss.Color("#ff6b8b"), Warn: lipgloss.Color("#ffc56b"), Dim: lipgloss.Color("#9a8cb3"),
+		Field: lipgloss.Color("#3a2d5c"),
 	},
 	"classic": {
 		Accent: lipgloss.Color("#3fb0b8"), Highlight: lipgloss.Color("#3fb0b8"), OK: lipgloss.Color("#2f9e6a"),
 		Bad: lipgloss.Color("#d4544a"), Warn: lipgloss.Color("#c98a1c"), Dim: lipgloss.Color("#7f95a3"),
+		Field: lipgloss.Color("#1f4a50"),
 	},
 }
 
@@ -47,12 +49,13 @@ var uiThemes = map[string]uiTheme{
 type uiStyles struct {
 	name                                            string
 	frame, box, title, selected, dim, ok, bad, warn lipgloss.Style
+	input                                           lipgloss.Style // the field that is typed into
 }
 
 func newStyles(name string) uiStyles {
 	t, known := uiThemes[name]
 	if !known {
-		name, t = "purple", uiThemes["purple"]
+		name, t = "classic", uiThemes["classic"]
 	}
 	return uiStyles{
 		name:     name,
@@ -64,6 +67,7 @@ func newStyles(name string) uiStyles {
 		ok:       lipgloss.NewStyle().Foreground(t.OK),
 		bad:      lipgloss.NewStyle().Foreground(t.Bad),
 		warn:     lipgloss.NewStyle().Foreground(t.Warn),
+		input:    lipgloss.NewStyle().Background(t.Field).Foreground(lipgloss.Color("#ffffff")),
 	}
 }
 
@@ -264,11 +268,10 @@ var uiGroups = []struct {
 }{
 	{groupRelease, []string{"publish", "cosign", "deploy"}},
 	{groupUpkeep, []string{"renew", "changelog", "withdraw", "list"}},
-	{groupSetup, []string{"setup", "config", "switch"}},
+	{groupSetup, []string{"switch", "setup", "config"}},
 }
 
-// uiActions is the menu, in the order shown. The last two entries are always
-// the settings, which the keys e and s rely on.
+// uiActions is the menu, in the order shown.
 func uiActions(s uiState) []uiAction {
 	all := append(uiCommands(s), uiConfig, uiSwitch)
 	var out []uiAction
@@ -277,9 +280,6 @@ func uiActions(s uiState) []uiAction {
 			for _, a := range all {
 				if a.Key != key {
 					continue
-				}
-				if key == "cosign" && len(s.signers.Trusted) < 2 {
-					continue // nobody else to sign along with
 				}
 				a.Group = g.Name
 				out = append(out, a)
@@ -407,9 +407,40 @@ var uiSwitch = uiAction{
 }
 
 const (
+	switchEdit  = "Keys, KeePassXC and API token …"
 	switchOther = "Open another directory …"
-	switchEdit  = "Keys, KeePassXC and API token of the open repository …"
 )
+
+// What a line of the list stands for, besides an index into the remembered repositories.
+const (
+	refEdit  = -1 // the settings of the open repository
+	refOther = -2 // a directory that is not in the list
+)
+
+// switchList fills the list of the dialog: the settings of the open
+// repository, the other remembered repositories, and a line for a new one.
+func (m *uiModel) switchList() {
+	m.list, m.refs = []string{switchEdit}, []int{refEdit}
+	for i, k := range m.known {
+		if k.Dir != m.set.Dir {
+			m.list, m.refs = append(m.list, k.Dir), append(m.refs, i)
+		}
+	}
+	m.list, m.refs = append(m.list, switchOther), append(m.refs, refOther)
+	m.line = min(m.line, len(m.list)-1)
+}
+
+// switchGroup is the heading a line of that list stands under, and what
+// Enter does there.
+func (m uiModel) switchGroup(line int) (heading, hint string) {
+	switch m.refs[line] {
+	case refEdit:
+		return "Open now", "Enter: change where keys, KeePassXC entries and API token come from"
+	case refOther:
+		return "New", "Enter: type the directory of a repository that is not listed"
+	}
+	return "Switch to", "Enter: open it with its remembered settings · x: forget it"
+}
 
 // switchForm is the dialog for the directory and the key settings of u.
 func (m *uiModel) switchForm(u uiSettings, token string) {
@@ -444,13 +475,13 @@ func (m *uiModel) switchForm(u uiSettings, token string) {
 
 // switchPick acts on the chosen line of the list of repositories.
 func (m uiModel) switchPick() (tea.Model, tea.Cmd) {
-	switch {
-	case m.line == len(m.known): // another directory: an empty form
+	switch ref := m.refs[m.line]; ref {
+	case refOther: // another directory: an empty form
 		m.switchForm(uiSettings{}, "")
-	case m.line > len(m.known) || m.known[m.line].Dir == m.set.Dir: // the open one: its settings
+	case refEdit: // the open one: its settings
 		m.switchForm(m.set, m.token)
 	default:
-		next := m.known[m.line]
+		next := m.known[ref]
 		if st, err := os.Stat(next.Dir); err != nil || !st.IsDir() {
 			m.flash, m.flashOK = next.Dir+" is not there any more.", false
 			return m, nil
@@ -590,6 +621,7 @@ type uiModel struct {
 	suggest    int
 	candidates []string // matches of the last path completion, shown below the field
 	list       []string
+	refs       []int // for the list of repositories: what each line stands for
 	line       int
 	flash      string
 	flashOK    bool
@@ -662,11 +694,13 @@ func (m uiModel) menuKey(key string) (tea.Model, tea.Cmd) {
 		m.cursor = (m.cursor + 1) % len(actions)
 	case "r":
 		m.state, m.flash = loadState(m.repo), ""
-	case "s":
-		m.cursor = len(actions) - 1
-		return m.menuKey("enter")
-	case "e":
-		m.cursor = len(actions) - 2
+	case "s", "e":
+		want := map[string]string{"s": "switch", "e": "config"}[key]
+		for i, a := range actions {
+			if a.Key == want {
+				m.cursor = i
+			}
+		}
 		return m.menuKey("enter")
 	case "T":
 		next := "classic"
@@ -674,22 +708,16 @@ func (m uiModel) menuKey(key string) (tea.Model, tea.Cmd) {
 			next = "purple"
 		}
 		m.styles = newStyles(next)
+		saveTheme(themeFile(), next)
 	case "enter":
 		m.action = actions[m.cursor]
 		m.flash = ""
 		switch {
 		case m.action.Key == "switch":
 			// the repositories opened before, to choose from; the form only for a new one or for changes
-			m.list = nil
-			for _, k := range m.known {
-				line := k.Dir
-				if k.Dir == m.set.Dir {
-					line += "  (open)"
-				}
-				m.list = append(m.list, line)
-			}
-			m.list = append(m.list, switchOther, switchEdit)
-			m.line, m.screen = min(1, len(m.known)), uiPick // the one used before this one, if any
+			m.line = 0
+			m.switchList()
+			m.screen = uiPick
 			return m, nil
 		case m.action.Fields != nil:
 			m.fields, m.focus, m.suggest, m.screen = m.action.Fields(m.state), 0, -1, uiForm
@@ -784,6 +812,16 @@ func (m uiModel) pickKey(key string) (tea.Model, tea.Cmd) {
 		m.line = max(m.line-m.rows(), 0)
 	case "pgdown":
 		m.line = min(m.line+m.rows(), len(m.list)-1)
+	case "x":
+		// forget a remembered repository; the open one stays
+		if m.action.Key == "switch" && m.refs[m.line] >= 0 {
+			at := m.refs[m.line]
+			gone := m.known[at].Dir
+			m.known = append(append([]uiSettings{}, m.known[:at]...), m.known[at+1:]...)
+			saveSettings(settingsFile(), m.known)
+			m.switchList()
+			m.flash, m.flashOK = "Forgot "+gone+". Nothing was deleted there.", true
+		}
 	case "enter":
 		if m.action.Key == "switch" {
 			return m.switchPick()
@@ -838,7 +876,8 @@ func (m uiModel) View() tea.View {
 			}
 			// the steps of a release are numbered: that is their order
 			number := "   "
-			if step++; group == groupRelease {
+			// and so are the first steps in a directory that is no repository yet
+			if step++; group == groupRelease || !m.state.initialised {
 				number = fmt.Sprintf("%d  ", step)
 			}
 			if i == m.cursor {
@@ -875,64 +914,174 @@ func (m uiModel) View() tea.View {
 	return v
 }
 
+// inputWindow is the part of value that fits a field of the given width, with
+// the cursor back characters before the end, and padded to that width. A
+// longer value scrolls sideways so that the cursor stays in view.
+func inputWindow(value []rune, back, width int) string {
+	back = max(0, min(back, len(value)))
+	at := len(value) - back
+	text := append(append(append([]rune{}, value[:at]...), '▏'), value[at:]...)
+	if width < 4 {
+		return string(text)
+	}
+	first := 0
+	if len(text) > width {
+		// the cursor near the right edge, with a little of what follows it
+		first = max(0, min(at+min(back, width/2)-width+1, len(text)-width))
+	}
+	text = text[first:min(len(text), first+width)]
+	if first > 0 {
+		text[0] = '…'
+	}
+	return string(text) + strings.Repeat(" ", width-len(text))
+}
+
 // viewDialog is the content of the open dialog: a form, a list or a question.
 // Each field takes a line for its label and one for its value; the focused
 // one shows its hint below.
 func (m uiModel) viewDialog() string {
 	st := m.styles
 	var b strings.Builder
-	b.WriteString(st.title.Render(m.action.Label) + "\n")
+	b.WriteString(st.title.Render(m.action.Label))
+	if m.screen == uiForm {
+		b.WriteString(st.dim.Render(fmt.Sprintf("  field %d of %d", m.focus+1, len(m.fields))))
+	}
+	b.WriteString("\n")
 
 	switch m.screen {
 	case uiForm:
-		labelWidth := 0
-		for _, f := range m.fields {
-			labelWidth = max(labelWidth, len([]rune(f.Label)))
-		}
-		if m.fields[0].Section == "" {
-			b.WriteString("\n")
-		}
+		// Every field has the same shape, active or not: its label, and below it its
+		// value. Only the highlight moves, so nothing jumps when the field changes.
+		width := max(40, min(m.width-8, 78)) - 6 // the room inside the box
+		var lines []string
+		from, to := 0, 0 // the lines of the active field
 		for i, f := range m.fields {
 			if f.Section != "" {
-				b.WriteString("\n" + st.title.Render(f.Section) + "\n")
+				if len(lines) > 0 && !m.compact() {
+					lines = append(lines, "")
+				}
+				lines = append(lines, st.title.Render(f.Section))
 			}
-			value := f.Value
+			active := i == m.focus
+			if active {
+				from = len(lines)
+			}
+			note := ""
+			switch {
+			case f.Toggle:
+			case f.Optional:
+				note = st.dim.Render("  optional")
+			case strings.TrimSpace(f.Value) == "":
+				note = st.warn.Render("  needed")
+			}
+			if active {
+				lines = append(lines, st.selected.Render("❯ "+f.Label)+note)
+			} else {
+				lines = append(lines, "  "+f.Label+note)
+			}
+			value := []rune(f.Value)
 			if f.Secret {
-				value = strings.Repeat("•", len([]rune(f.Value)))
+				value = []rune(strings.Repeat("•", len(value)))
 			}
-			if f.Toggle {
-				value = "‹ no ›"
-				if f.On {
-					value = "‹ yes ›"
+			switch {
+			case f.Toggle && f.On:
+				lines = append(lines, "  ‹ "+st.ok.Render("yes")+" ›")
+			case f.Toggle:
+				lines = append(lines, "  ‹ "+st.dim.Render("no")+" ›")
+			case active:
+				lines = append(lines, "  "+st.input.Render(inputWindow(value, f.Back, width-2)))
+			case len(value) == 0:
+				lines = append(lines, "  "+st.dim.Render("–"))
+			default:
+				// a value that is too long shows its end, where paths and addresses differ
+				if room := width - 2; len(value) > room {
+					value = append([]rune("…"), value[len(value)-room+1:]...)
 				}
+				lines = append(lines, "  "+st.dim.Render(string(value)))
 			}
-			if i != m.focus {
-				b.WriteString("  " + st.dim.Render(fmt.Sprintf("%-*s", labelWidth, f.Label)) + "  " + value + "\n")
-				continue
+			if active {
+				to = len(lines)
 			}
-			if !f.Toggle {
-				r := []rune(value)
-				at := len(r) - max(0, min(f.Back, len(r)))
-				value = string(r[:at]) + "▏" + string(r[at:])
+		}
+		// a form longer than the terminal scrolls, keeping the active field in view
+		if room := m.height - 14; m.height > 0 && len(lines) > max(room, 4) {
+			room = max(room, 4)
+			first := max(0, min(from-(room-(to-from))/2, len(lines)-room))
+			if from > 0 && m.fields[m.focus].Section != "" && first == from {
+				first-- // with the heading of its section
 			}
-			b.WriteString(st.selected.Render("❯ "+fmt.Sprintf("%-*s", labelWidth, f.Label)) + "  " + st.selected.Render(value) + "\n")
-			b.WriteString("    " + st.dim.Render(f.Hint) + "\n")
-			if len(m.candidates) > 0 {
-				shown, more := m.candidates, ""
-				if len(shown) > 8 {
-					shown, more = shown[:8], fmt.Sprintf("  … %d more", len(m.candidates)-8)
-				}
-				b.WriteString("    " + strings.Join(shown, "  ") + st.dim.Render(more) + "\n")
+			shown := append([]string{}, lines[first:first+room]...)
+			if first > 0 {
+				shown[0] = st.dim.Render("  ↑ more")
 			}
+			if first+room < len(lines) {
+				shown[room-1] = st.dim.Render("  ↓ more")
+			}
+			lines = shown
+		}
+		b.WriteString("\n" + strings.Join(lines, "\n") + "\n\n")
+
+		// what belongs into the active field, always at the same place
+		f := m.fields[m.focus]
+		b.WriteString(st.dim.Render(f.Hint) + "\n")
+		if len(m.candidates) > 0 {
+			shown, more := m.candidates, ""
+			if len(shown) > 8 {
+				shown, more = shown[:8], fmt.Sprintf("  … %d more", len(m.candidates)-8)
+			}
+			b.WriteString(strings.Join(shown, "  ") + st.dim.Render(more) + "\n")
 		}
 		b.WriteString("\n" + m.viewFlash())
-		b.WriteString(st.dim.Render("↑/↓ field · ←/→ cursor · Tab complete · Enter confirm · Esc cancel"))
+		help := "←/→ cursor · "
+		switch {
+		case f.Toggle:
+			help = "Space switch · "
+		case f.Path > 0 || len(f.Suggest) > 0:
+			help += "Tab complete · "
+		}
+		b.WriteString(st.dim.Render("↑/↓ field · " + help + "Enter confirm · Esc cancel"))
 	case uiPick:
 		if m.action.Key == "switch" {
-			b.WriteString(st.dim.Render("Repositories opened before, the last one first") + "\n\n")
-		} else {
-			b.WriteString(st.dim.Render(fmt.Sprintf("%d entries", len(m.list))) + "\n\n")
+			// grouped like the menu: the heading in front of the first line of its group
+			b.WriteString("\n")
+			if m.flash != "" {
+				b.WriteString(m.viewFlash() + "\n")
+			}
+			width := max(40, min(m.width-8, 78)) - 6 - 12
+			cut := func(line string) string {
+				if r := []rune(line); len(r) > width {
+					return "…" + string(r[len(r)-width+1:])
+				}
+				return line
+			}
+			group := ""
+			for i, line := range m.list {
+				heading, _ := m.switchGroup(i)
+				column := strings.Repeat(" ", 10)
+				if heading != group {
+					if group != "" && !m.compact() {
+						b.WriteString("\n")
+					}
+					group, column = heading, st.title.Render(fmt.Sprintf("%-10s", heading))
+					if m.refs[i] == refEdit {
+						// which repository that is, then what can be changed about it
+						b.WriteString(column + "  " + st.dim.Render(cut(m.set.Dir)) + "\n")
+						column = strings.Repeat(" ", 10)
+					}
+				}
+				line = cut(line)
+				if i == m.line {
+					b.WriteString(column + st.selected.Render("❯ "+line) + "\n")
+				} else {
+					b.WriteString(column + "  " + line + "\n")
+				}
+			}
+			_, hint := m.switchGroup(m.line)
+			b.WriteString("\n" + st.dim.Render(hint) + "\n")
+			b.WriteString("\n" + st.dim.Render("↑/↓ choose · Enter select · Esc cancel"))
+			break
 		}
+		b.WriteString(st.dim.Render(fmt.Sprintf("%d entries", len(m.list))) + "\n\n")
 		b.WriteString(m.viewFlash())
 		rows := m.rows()
 		first := max(0, min(m.line-rows/2, len(m.list)-rows))
@@ -1109,6 +1258,39 @@ func expandHome(p string) string {
 	return p
 }
 
+// themeFile holds the theme chosen with T, next to the remembered repositories.
+func themeFile() string {
+	if file := settingsFile(); file != "" {
+		return filepath.Join(filepath.Dir(file), "menu.json")
+	}
+	return ""
+}
+
+// startTheme is the theme to start with: the one asked for in the
+// environment, else the one chosen last time.
+func startTheme(env, file string) string {
+	if env != "" {
+		return env
+	}
+	var saved struct {
+		Theme string `json:"theme"`
+	}
+	if data, err := os.ReadFile(file); err == nil {
+		_ = json.Unmarshal(data, &saved)
+	}
+	return saved.Theme
+}
+
+// saveTheme remembers the theme; errors are ignored, it is only a convenience.
+func saveTheme(file, name string) {
+	if file == "" {
+		return
+	}
+	if data, err := json.Marshal(map[string]string{"theme": name}); err == nil && os.MkdirAll(filepath.Dir(file), 0o700) == nil {
+		_ = os.WriteFile(file, append(data, '\n'), 0o600)
+	}
+}
+
 func settingsFile() string {
 	dir, err := os.UserConfigDir()
 	if err != nil {
@@ -1163,7 +1345,7 @@ func runUI(dir string) error {
 	if abs, err := filepath.Abs(dir); err == nil {
 		u.Dir = abs
 	}
-	m := uiModel{known: loadSettings(settingsFile()), styles: newStyles(os.Getenv("TUFPUB_THEME"))}
+	m := uiModel{known: loadSettings(settingsFile()), styles: newStyles(startTheme(os.Getenv("TUFPUB_THEME"), themeFile()))}
 	if u.Keys == "" && u.KeepassDB == "" && u.KeepassEntry == "" && u.KeepassToken == "" && u.KeepassDeploy == "" {
 		for _, k := range m.known {
 			if k.Dir == u.Dir {

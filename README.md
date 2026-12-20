@@ -56,24 +56,26 @@ Metadata     root       v1     364 days left
              timestamp  v212   6 days left
 
 Release      › 1  Publish a release  download a published release, check it, confirm, sign
-               2  Transfer to the update host
+               2  Add my signature
+               3  Transfer to the update host
 
 Maintenance       Renew snapshot and timestamp
                   Correct a changelog
                   Withdraw an archive
                   Published files
 
-Setup             Settings of this repository
-                  Repository and keys
+Setup             Repository and keys
+                  Settings of this repository
 ```
 
 The upper half shows the state, the lower half what can be done; both are grouped, with the heading in front of
 the first line of its group. "Release" lists the steps of a release in their order; after a step that signed
-something, the menu moves on to the transfer and says so. With more than one signer, "Add my signature" appears
-between the two. "Metadata" shows when each role expires: yellow in the last fifth of its lifetime, red once
-expired; what needs attention is repeated as a line starting with `!`, with what to do about it. In a directory
-without metadata the menu offers `setup` instead. In a terminal with fewer than 32 lines the blank lines and
-the settings that are fine are left out.
+something, the menu moves on to the transfer and says so. "Add my signature" is the step of a further signer,
+see "Several signers"; who works alone goes from 1 to 3. "Metadata" shows when each role expires: yellow in the
+last fifth of its lifetime, red once expired; what needs attention is repeated as a line starting with `!`, with
+what to do about it. In a directory without metadata the menu shows the first steps instead, numbered: where the
+keys are kept ("Repository and keys"), `setup`, and the settings. In a terminal with fewer than 32 lines the
+blank lines and the settings that are fine are left out.
 
 The menu signs nothing itself. It asks for the values a command needs (repository and tag of a release, the
 archive to withdraw, ...) and runs that command in a pane of its own, below the command line it runs. You stay
@@ -89,7 +91,11 @@ screen would not work in it, and none of the `tufpub` commands does.
 Where the keys come from is taken from `-keys`, `-keepass-db` and `-keepass-entry` or their environment
 variables, as for every command.
 
-Forms, lists and questions open as a dialog in the middle of the screen. Text fields are edited as in a shell:
+Forms, lists and questions open as a dialog in the middle of the screen. In a form every field has its label
+and, on the line below, its value: `–` while an optional field is empty, and "needed" next to the label of one
+that has to be filled in. The field you are in is highlighted and its input line is coloured; what belongs into
+it is explained at a fixed place below the fields. A value longer than the dialog shows its end and scrolls
+sideways while you type; a form longer than the terminal scrolls with the field you are in. Text fields are edited as in a shell:
 `←`/`→` move the cursor, `Home`/`End` (or `Ctrl+A`/`Ctrl+E`) jump to the start and the end, `Backspace` and
 `Delete` remove one character, `Ctrl+W` the word before the cursor, `Ctrl+U` everything before it and `Ctrl+K`
 everything after it. Pasted text is inserted at the cursor.
@@ -100,21 +106,23 @@ the repository: commit it. In a directory that holds no repository yet, the menu
 the file, so that none is left behind where the menu was started by mistake.
 
 **Several repositories, and their settings.** "Repository and keys" (`s`) lists the repositories opened before,
-the last one first: `Enter` on one of them opens it with the settings remembered for it. Two more lines lead to a
-dialog: "Open another directory" for a repository that is not in the list yet, and "Keys, KeePassXC and API token
-of the open repository" to change its settings: the keys directory, the KeePassXC database with the entries for
-the keys, for the API token and for the transfer to the update host, and, for a token that is not kept in KeePassXC, a field to type it. A typed token
-is kept in the memory of the menu until you leave it or open another repository, and handed to the commands
-through their environment; it is never written to a file and never shown. The menu remembers the settings per
-directory in `~/.config/tufpub/repositories.json` (paths and the name of the entry, never a key or a
-passphrase). In a field that takes a path, `Tab` completes what you typed as a shell does (to the only match, or
-as far as all matches agree, which are then listed). In "Publish a release", `Tab` in the empty repository field
-goes through the Forgejo repositories releases were published from before. Also, `tufpub` started in a known directory without key
-settings in the environment uses the remembered ones. Commands started from the menu get the settings of the
-repository shown, not those of the environment the menu was started in.
+in three groups. "Open now" names the repository of the menu, with "Keys, KeePassXC and API token" as the first
+entry of the list: `Enter` there opens the dialog with its settings. "Switch to" lists the others, the one used
+last first: `Enter` opens one with the settings remembered for it, `x` takes one off the list (nothing is
+deleted in that directory). "New" leads to the same dialog, empty, for a repository that is not in the list yet.
+The settings are the keys directory, the KeePassXC database with the entries for the keys, for the API token and
+for the transfer to the update host, and, for a token that is not kept in KeePassXC, a field to type it. A typed
+token is kept in the memory of the menu until you leave it or open another repository, and handed to the
+commands through their environment; it is never written to a file and never shown. The menu remembers the
+settings per directory in `~/.config/tufpub/repositories.json` (paths and the name of the entry, never a key or
+a passphrase). In a field that takes a path, `Tab` completes what you typed as a shell does (to the only match,
+or as far as all matches agree, which are then listed). In "Publish a release", `Tab` in the empty repository
+field goes through the Forgejo repositories releases were published from before. Also, `tufpub` started in a
+known directory without key settings in the environment uses the remembered ones. Commands started from the menu
+get the settings of the repository shown, not those of the environment the menu was started in.
 
 Keys: `↑`/`↓` choose, `Enter` run, `Esc` back, `e` settings of the repository, `s` repository and keys, `r` reload, `T` switch between the two
-color themes (`TUFPUB_THEME=purple` or `classic` sets the one to start with), `q` quit. The menu fills the
+color themes (it starts with `classic`, the blue-green one, and remembers what you choose; `TUFPUB_THEME=purple` or `classic` wins over that), `q` quit. The menu fills the
 terminal.
 
 ### Private keys

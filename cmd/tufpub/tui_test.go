@@ -168,13 +168,29 @@ func TestSwitchPick(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	a, b := t.TempDir(), t.TempDir()
 	m := uiModel{known: []uiSettings{{Dir: a, Keys: "/ka"}, {Dir: b, Keys: "/kb"}, {Dir: filepath.Join(a, "gone")}}, token: "typed"}
-	m.set = m.known[0]
+	m.set, m.action = m.known[0], uiSwitch
+	m.switchList()
+	// the settings of the open repository come first, then the others, then a new one
+	if len(m.list) != 4 || m.list[0] != switchEdit || m.list[1] != b || m.list[3] != switchOther {
+		t.Fatalf("list: %q", m.list)
+	}
+	for line, want := range []string{"Open now", "Switch to", "Switch to", "New"} {
+		if got, _ := m.switchGroup(line); got != want {
+			t.Errorf("line %d stands under %q, want %q", line, got, want)
+		}
+	}
 
-	// another known repository opens at once, with its settings and without the typed token
-	m.line = 1
+	// the first line leads to the form with the current values
+	m.line = 0
 	got, _ := m.switchPick()
 	next := got.(uiModel)
-	if next.set.Dir != b || next.set.Keys != "/kb" || next.token != "" || next.screen != uiMenu || next.known[0].Dir != b {
+	if next.screen != uiForm || next.fields[0].Value != a || next.fields[6].Value != "typed" {
+		t.Errorf("settings of the open one: screen %d, fields %+v", next.screen, next.fields)
+	}
+	// another known repository opens at once, with its settings and without the typed token
+	m.line = 1
+	got, _ = m.switchPick()
+	if next = got.(uiModel); next.set.Dir != b || next.set.Keys != "/kb" || next.token != "" || next.screen != uiMenu || next.known[0].Dir != b {
 		t.Errorf("known repository: %+v, screen %d", next.set, next.screen)
 	}
 	// one that was deleted stays in the list with a message
@@ -183,19 +199,24 @@ func TestSwitchPick(t *testing.T) {
 	if next = got.(uiModel); next.set.Dir != a || next.flashOK || next.flash == "" {
 		t.Errorf("missing directory: %+v, %q", next.set, next.flash)
 	}
-	// the open one and the last line lead to the form with the current values
-	for _, line := range []int{0, 4} {
-		m.line = line
-		got, _ = m.switchPick()
-		if next = got.(uiModel); next.screen != uiForm || next.fields[0].Value != a || next.fields[6].Value != "typed" {
-			t.Errorf("line %d: screen %d, fields %+v", line, next.screen, next.fields)
-		}
-	}
 	// "another directory" is an empty form
 	m.line = 3
 	got, _ = m.switchPick()
 	if next = got.(uiModel); next.screen != uiForm || next.fields[0].Value != "" || next.fields[6].Value != "" {
 		t.Errorf("another directory: %+v", next.fields)
+	}
+	// x forgets a remembered repository; the lines of the open one and of a new one stay
+	for _, line := range []int{0, 3} {
+		m.line = line
+		kept, _ := m.pickKey("x")
+		if len(kept.(uiModel).known) != 3 {
+			t.Errorf("x on line %d must forget nothing", line)
+		}
+	}
+	m.line = 2
+	kept, _ := m.pickKey("x")
+	if next = kept.(uiModel); len(next.known) != 2 || len(next.list) != 3 || next.known[1].Dir != b {
+		t.Errorf("after forgetting: %+v, list %q", next.known, next.list)
 	}
 }
 
@@ -280,17 +301,14 @@ func TestMenuGroups(t *testing.T) {
 		}
 		return strings.Join(out, " ")
 	}
-	if got := keys(uiState{}); got != "Setup:setup Setup:config Setup:switch" {
+	if got := keys(uiState{}); got != "Setup:switch Setup:setup Setup:config" {
 		t.Errorf("empty directory: %s", got)
 	}
 	one := uiState{initialised: true}
-	if got := keys(one); got != "Release:publish Release:deploy Maintenance:renew Maintenance:changelog Maintenance:withdraw Maintenance:list Setup:config Setup:switch" {
+	if got := keys(one); got != "Release:publish Release:cosign Release:deploy Maintenance:renew Maintenance:changelog Maintenance:withdraw Maintenance:list Setup:switch Setup:config" {
 		t.Errorf("one signer: %s", got)
 	}
 	two := uiState{initialised: true, signers: tuf.TargetsSigners{Version: 4, Signed: []string{"a"}, Trusted: []string{"a", "b"}}}
-	if got := keys(two); !strings.HasPrefix(got, "Release:publish Release:cosign Release:deploy ") {
-		t.Errorf("two signers: %s", got)
-	}
 	// after something was signed the transfer is next; after the transfer nothing
 	if i := nextStep(two, "publish"); i != 2 || uiActions(two)[i].Key != "deploy" {
 		t.Errorf("after publish: %d", i)
@@ -328,5 +346,42 @@ func TestConfigAsksOutsideARepository(t *testing.T) {
 	fields[0].Value = "https://other.example.org"
 	if err := uiConfig.Apply(&m, fields); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestInputWindow(t *testing.T) {
+	for _, c := range []struct {
+		value string
+		back  int
+		width int
+		want  string
+	}{
+		{"abc", 0, 8, "abc▏    "},
+		{"abc", 2, 8, "a▏bc    "},
+		{"", 0, 4, "▏   "},
+		{"0123456789", 0, 6, "…6789▏"},         // typing at the end: the end is shown
+		{"0123456789", 10, 6, "▏01234"},        // at the start: the start
+		{"0123456789abcdef", 8, 8, "…67▏89ab"}, // in the middle: both sides of the cursor
+	} {
+		if got := inputWindow([]rune(c.value), c.back, c.width); got != c.want || len([]rune(got)) != c.width {
+			t.Errorf("%q, %d back, width %d: %q, want %q", c.value, c.back, c.width, got, c.want)
+		}
+	}
+}
+
+func TestThemeIsRemembered(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "tufpub", "menu.json")
+	if got := newStyles(startTheme("", file)).name; got != "classic" {
+		t.Errorf("without a choice: %s", got)
+	}
+	saveTheme(file, "purple")
+	if got := startTheme("", file); got != "purple" {
+		t.Errorf("after choosing purple: %q", got)
+	}
+	if got := startTheme("classic", file); got != "classic" {
+		t.Errorf("the environment wins: %q", got)
+	}
+	if got := newStyles("nonsense").name; got != "classic" {
+		t.Errorf("an unknown name: %s", got)
 	}
 }
