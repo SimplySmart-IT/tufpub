@@ -17,6 +17,7 @@ Joomla (1.0.3, Joomla 5.1 and later) accepts.
 | `init` | write root metadata for a new repository |
 | `root` | write the next root version: replace the keys of a role, change the threshold, renew the expiry |
 | `root-sign` | add one more signature to the newest root, for root keys held by different people |
+| `fetch`, `release`, `withdraw`, `changelog` | publish an extension release, take one back, correct the changelog; see below |
 | `targets` | add or remove targets and sign the next targets version; applies the retention mode |
 | `snapshot` | sign the next snapshot version |
 | `timestamp` | sign `timestamp.json`; also the daily refresh |
@@ -270,6 +271,29 @@ The archive leaves the metadata, `updates.xml` and `changelog.xml` are rewritten
 `<repo>/targets`. If it was the only version, `updates.xml` stays as an empty list. Sites that already installed the
 version keep it; publish a fixed version with a higher number for them. With retention `prune`, files of pruned
 versions stay in `<repo>/targets` and have to be deleted by hand.
+
+### Correcting the changelog
+
+`release` only adds entries; it never changes one that is published. To correct a text, or to add the history of
+versions released before this repository existed, edit a copy of the changelog and hand it in:
+
+```sh
+cp repo/targets/demo-updates/plg_content_demo/changelog.xml edited.xml    # then edit edited.xml
+tufpub changelog -repo repo -path demo-updates/plg_content_demo -file edited.xml -key keys/targets.key
+tufpub snapshot ... ; tufpub timestamp ...
+```
+
+It shows every entry that is added, changed or removed, and signs after you typed `yes`; `-dry-run` stops after
+the summary. `<element>` and `<type>` are set from the published extension. It refuses a file that is no Joomla
+changelog, that names a version twice, that drops the entry of a version still published (use `withdraw`), or that
+adds a version newer than the newest published one.
+
+`-keep-published` leaves every published entry as it is and takes only the missing versions from the file. That is
+the way to bring in an older changelog, for example the one served before the switch to this tool: run it once
+after the first release, with that old file as `-file`.
+
+Do not edit `changelog.xml` below `<repo>/targets` in place: it is signed, and a file that differs from the signed
+one is refused by the next command.
 
 ### Replacing root keys
 

@@ -192,3 +192,59 @@ func TestChangelog(t *testing.T) {
 		t.Errorf("remove: %v\n%s", err, third)
 	}
 }
+
+func TestReviseChangelog(t *testing.T) {
+	entry := func(v, item string) string {
+		return "<changelog><element>x</element><type>y</type><version>" + v +
+			"</version><fix><item><![CDATA[" + item + "]]></item></fix></changelog>"
+	}
+	doc := func(entries ...string) []byte {
+		return []byte("<changelogs>" + strings.Join(entries, "") + "</changelogs>")
+	}
+	kinds := func(cs []ChangelogChange) string {
+		var out []string
+		for _, c := range cs {
+			out = append(out, c.Kind+" "+c.Version)
+		}
+		return strings.Join(out, ", ")
+	}
+	published, _, err := ReviseChangelog(nil, doc(entry("1.0.0", "one"), entry("1.1.0", "two")), "plg_demo", "plugin", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Index(string(published), "1.1.0") > strings.Index(string(published), "1.0.0") {
+		t.Error("newest version must come first")
+	}
+	if !strings.Contains(string(published), "<element>plg_demo</element>") || strings.Contains(string(published), "<element>x</element>") {
+		t.Error("element must come from the published extension")
+	}
+
+	// the same content again changes nothing
+	if _, cs, _ := ReviseChangelog(published, doc(entry("1.0.0", "one"), entry("1.1.0", "two")), "plg_demo", "plugin", false); len(cs) != 0 {
+		t.Errorf("unchanged file: %s", kinds(cs))
+	}
+	// edit one entry, add an older one, drop one
+	out, cs, err := ReviseChangelog(published, doc(entry("1.1.0", "two, corrected"), entry("0.9.0", "zero")), "plg_demo", "plugin", false)
+	if err != nil || kinds(cs) != "changes 1.1.0, removes 1.0.0, adds 0.9.0" {
+		t.Fatalf("edit: %s %v", kinds(cs), err)
+	}
+	if !strings.Contains(string(out), "two, corrected") || strings.Contains(string(out), "one") {
+		t.Errorf("edit not applied:\n%s", out)
+	}
+	// keepPublished: only the missing version is taken, the rest stays as published
+	out, cs, err = ReviseChangelog(published, doc(entry("1.1.0", "other text"), entry("0.9.0", "zero")), "plg_demo", "plugin", true)
+	if err != nil || kinds(cs) != "adds 0.9.0" {
+		t.Fatalf("keepPublished: %s %v", kinds(cs), err)
+	}
+	for _, want := range []string{"zero", "one", "two"} {
+		if !strings.Contains(string(out), "[CDATA["+want+"]]") {
+			t.Errorf("keepPublished lost %q:\n%s", want, out)
+		}
+	}
+	if _, _, err := ReviseChangelog(published, doc(entry("1.0.0", "a"), entry("1.0.0", "b")), "plg_demo", "plugin", false); err == nil {
+		t.Error("two entries for one version must fail")
+	}
+	if _, _, err := ReviseChangelog(published, []byte("<updates/>"), "plg_demo", "plugin", false); err == nil {
+		t.Error("a file that is no changelog must fail")
+	}
+}

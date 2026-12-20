@@ -26,6 +26,37 @@ func (e changelogEntry) version() string {
 	return ""
 }
 
+// withIdentity returns the entry with <element> and <type> set, in front.
+func (e changelogEntry) withIdentity(element, typ string) changelogEntry {
+	var out changelogEntry
+	for _, name := range []string{"element", "type"} {
+		s := e.Sections[0]
+		s.XMLName, s.Inner = xml.Name{Local: name}, map[string]string{"element": element, "type": typ}[name]
+		out.Sections = append(out.Sections, s)
+	}
+	for _, s := range e.Sections {
+		if s.XMLName.Local != "element" && s.XMLName.Local != "type" {
+			out.Sections = append(out.Sections, s)
+		}
+	}
+	return out
+}
+
+// text returns the entry as it is written to the file.
+func (e changelogEntry) text() string {
+	var b strings.Builder
+	b.WriteString("\t<changelog>\n")
+	for _, s := range e.Sections {
+		inner := s.Inner
+		if !strings.Contains(inner, "<") {
+			inner = strings.TrimSpace(inner)
+		}
+		b.WriteString("\t\t<" + s.XMLName.Local + ">" + inner + "</" + s.XMLName.Local + ">\n")
+	}
+	b.WriteString("\t</changelog>\n")
+	return b.String()
+}
+
 func parseChangelog(data []byte) ([]changelogEntry, error) {
 	var doc struct {
 		XMLName xml.Name
@@ -78,18 +109,7 @@ func MergeChangelog(existing, incoming []byte, m Manifest) ([]byte, []string, er
 			continue
 		}
 		have[v] = true
-		var out changelogEntry
-		for _, name := range []string{"element", "type"} {
-			s := e.Sections[0]
-			s.XMLName, s.Inner = xml.Name{Local: name}, map[string]string{"element": m.Element, "type": m.Type}[name]
-			out.Sections = append(out.Sections, s)
-		}
-		for _, s := range e.Sections {
-			if s.XMLName.Local != "element" && s.XMLName.Local != "type" {
-				out.Sections = append(out.Sections, s)
-			}
-		}
-		entries = append(entries, out)
+		entries = append(entries, e.withIdentity(m.Element, m.Type))
 		added = append(added, v)
 	}
 	if !found {
@@ -113,6 +133,77 @@ func RemoveChangelogVersion(existing []byte, version string) ([]byte, error) {
 	return writeChangelog(kept), nil
 }
 
+// ChangelogChange is one difference between the published changelog and an
+// edited one.
+type ChangelogChange struct {
+	Version string
+	Kind    string // "adds", "changes" or "removes"
+	Old     string // the entry as published, empty for "adds"
+	New     string // the entry as it will be published, empty for "removes"
+}
+
+// ReviseChangelog replaces the published changelog (existing, may be nil) by
+// an edited one and reports what changes, newest version first. Every entry
+// gets element and typ. With keepPublished, entries of versions that are
+// published already stay as they are and only missing versions are taken
+// from edited: that adds older history without touching anything else.
+func ReviseChangelog(existing, edited []byte, element, typ string, keepPublished bool) ([]byte, []ChangelogChange, error) {
+	var old []changelogEntry
+	var err error
+	if existing != nil {
+		if old, err = parseChangelog(existing); err != nil {
+			return nil, nil, fmt.Errorf("published %w", err)
+		}
+	}
+	fresh, err := parseChangelog(edited)
+	if err != nil {
+		return nil, nil, err
+	}
+	find := func(list []changelogEntry, v string) *changelogEntry {
+		for i := range list {
+			if sameVersion(list[i].version(), v) {
+				return &list[i]
+			}
+		}
+		return nil
+	}
+	var result []changelogEntry
+	var changes []ChangelogChange
+	for i, e := range fresh {
+		v := e.version()
+		if find(fresh[:i], v) != nil {
+			return nil, nil, fmt.Errorf("changelog.xml has two entries for version %s", v)
+		}
+		e = e.withIdentity(element, typ)
+		switch was := find(old, v); {
+		case was == nil:
+			changes = append(changes, ChangelogChange{Version: v, Kind: "adds", New: e.text()})
+		case keepPublished:
+			e = *was
+		case was.text() != e.text():
+			changes = append(changes, ChangelogChange{Version: v, Kind: "changes", Old: was.text(), New: e.text()})
+		}
+		result = append(result, e)
+	}
+	for _, was := range old {
+		if find(fresh, was.version()) != nil {
+			continue
+		}
+		if keepPublished {
+			result = append(result, was)
+		} else {
+			changes = append(changes, ChangelogChange{Version: was.version(), Kind: "removes", Old: was.text()})
+		}
+	}
+	out := writeChangelog(result)
+	sort.SliceStable(changes, func(i, j int) bool {
+		a, oka := tuf.ParseVersion(changes[i].Version)
+		b, okb := tuf.ParseVersion(changes[j].Version)
+		return oka && okb && a.Compare(b) > 0
+	})
+	return out, changes, nil
+}
+
 func sameVersion(a, b string) bool {
 	va, oka := tuf.ParseVersion(a)
 	vb, okb := tuf.ParseVersion(b)
@@ -134,15 +225,7 @@ func writeChangelog(entries []changelogEntry) []byte {
 	var b bytes.Buffer
 	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<changelogs>\n")
 	for _, e := range entries {
-		b.WriteString("\t<changelog>\n")
-		for _, s := range e.Sections {
-			inner := s.Inner
-			if !strings.Contains(inner, "<") {
-				inner = strings.TrimSpace(inner)
-			}
-			b.WriteString("\t\t<" + s.XMLName.Local + ">" + inner + "</" + s.XMLName.Local + ">\n")
-		}
-		b.WriteString("\t</changelog>\n")
+		b.WriteString(e.text())
 	}
 	b.WriteString("</changelogs>\n")
 	return b.Bytes()

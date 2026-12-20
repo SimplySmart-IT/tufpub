@@ -36,6 +36,7 @@ Usage: tufpub <command> [options]
   fetch               download a published release (ZIP, changelog.xml, package.json) from Forgejo
   release             check an extension archive, show what would be published, and sign it
   withdraw   <path>   take a published archive back
+  changelog           replace the published changelog.xml of an extension by an edited one
   snapshot            sign the next snapshot version
   timestamp           sign timestamp.json (also used for the daily refresh)
   list                list the paths in the newest targets metadata
@@ -435,6 +436,9 @@ func main() {
 		if *dry {
 			return
 		}
+		if *key == "" {
+			fail(fmt.Errorf("option -key is required"))
+		}
 		if !*yes {
 			answer := confirm(fmt.Sprintf("\nType the version (%s) to publish it: ", plan.Manifest.Version), *key == "-")
 			if answer != plan.Manifest.Version {
@@ -493,6 +497,89 @@ func main() {
 				fail(err)
 			}
 		}
+
+	case "changelog":
+		key := fs.String("key", "", "private targets key file, or - for standard input")
+		days := fs.Int("days", 0, "lifetime in days")
+		retention := fs.String("retention", "", "all, archive or prune (default: tufpub.json, else all)")
+		extDir := fs.String("path", "", "directory of the extension, as in the target paths (see tufpub list)")
+		file := fs.String("file", "", "the edited changelog.xml")
+		keep := fs.Bool("keep-published", false, "leave published entries as they are and take only missing versions from the file")
+		yes := fs.Bool("yes", false, "do not ask for confirmation")
+		dry := fs.Bool("dry-run", false, "show what would change and stop")
+		fail(fs.Parse(args))
+		if *extDir == "" || *file == "" {
+			fail(fmt.Errorf("changelog needs -path and -file"))
+		}
+		r := tuf.Repo{Dir: *dir}
+		existing, err := r.TargetInfos()
+		fail(err)
+		where := strings.Trim(filepath.ToSlash(*extDir), "/")
+		// what is published in that directory tells which extension it is
+		var newest *tuf.TargetInfo
+		var top tuf.Version
+		var archives []tuf.Version
+		for i, in := range existing {
+			v, ok := tuf.ParseVersion(in.Attributes.Version)
+			if filepath.ToSlash(filepath.Dir(in.Path)) != where || !ok {
+				continue
+			}
+			archives = append(archives, v)
+			if newest == nil || v.Compare(top) > 0 {
+				newest, top = &existing[i], v
+			}
+		}
+		published := func(v tuf.Version) bool {
+			for _, a := range archives {
+				if a.Compare(v) == 0 {
+					return true
+				}
+			}
+			return false
+		}
+		if newest == nil {
+			fail(fmt.Errorf("no archive is published below %s; the first changelog comes with the first release", where))
+		}
+		edited, err := os.ReadFile(*file)
+		fail(err)
+		path := where + "/changelog.xml"
+		out, changes, err := joomla.ReviseChangelog(publishedFile(r, existing, path), edited,
+			newest.Attributes.Element, newest.Attributes.Type, *keep)
+		fail(err)
+		if len(changes) == 0 {
+			fmt.Println("the published changelog already has this content, nothing to sign")
+			return
+		}
+		for _, c := range changes {
+			v, ok := tuf.ParseVersion(c.Version)
+			switch {
+			case c.Kind == "removes" && ok && published(v):
+				fail(fmt.Errorf("the file has no entry for version %s, which is still published; use withdraw to take a version back", c.Version))
+			case c.Kind == "adds" && (!ok || v.Compare(top) > 0):
+				fail(fmt.Errorf("the file adds an entry for version %s, which is not a version up to the newest published one (%s)", c.Version, newest.Attributes.Version))
+			}
+		}
+		fmt.Printf("changelog  %s (%s %s)\n", path, newest.Attributes.Type, newest.Attributes.Element)
+		for _, c := range changes {
+			fmt.Printf("\n%s %s\n", c.Kind, c.Version)
+			for _, side := range []struct{ mark, text string }{{"- ", c.Old}, {"+ ", c.New}} {
+				for _, line := range strings.Split(strings.TrimRight(side.text, "\n"), "\n") {
+					if side.text != "" {
+						fmt.Println(side.mark + strings.ReplaceAll(line, "\t", "  "))
+					}
+				}
+			}
+		}
+		if *dry {
+			return
+		}
+		if *key == "" {
+			fail(fmt.Errorf("option -key is required"))
+		}
+		if !*yes && confirm("\nType yes to publish this changelog: ", *key == "-") != "yes" {
+			fail(fmt.Errorf("not confirmed, nothing was signed"))
+		}
+		signTargets(r, tuf.TargetsUpdate{Add: []tuf.Target{{Path: path, Data: out}}}, *retention, *key, *days)
 
 	case "root":
 		var signers list
