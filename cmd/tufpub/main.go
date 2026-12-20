@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +20,7 @@ import (
 
 	"tufpub/internal/forgejo"
 	"tufpub/internal/joomla"
+	"tufpub/internal/keepass"
 	"tufpub/internal/tuf"
 )
 
@@ -49,6 +52,9 @@ Usage: tufpub <command> [options]
 Run "tufpub <command> -h" for the options of a command.
 With -keys <dir> (or $TUFPUB_KEYS) the keys are taken from <dir>/<role>.key, and
 release, withdraw, changelog and targets sign snapshot and timestamp as well.
+With -keepass-db and -keepass-entry (or $TUFPUB_KEEPASS_DB, $TUFPUB_KEEPASS_ENTRY)
+the passphrase of the keys comes from that KeePassXC entry; without -keys the
+keys are read from its attachments too. Only the master password is typed.
 Private keys are read from a file, or from standard input when the path is "-".
 The passphrase of an encrypted key is asked on the terminal, never read from
 standard input or the environment. "keygen -plain" writes an unencrypted key
@@ -92,47 +98,112 @@ func pubKeys(paths list) []ed25519.PublicKey {
 // keysDir is the value of -keys: the directory that holds <role>.key.
 var keysDir string
 
-// keyFor returns the key file to sign role with: the one named with -key or
-// -sign, else <keys>/<role>.key, else nothing.
-func keyFor(role, explicit string) string {
-	if explicit == "" && keysDir != "" {
-		return filepath.Join(keysDir, role+".key")
+// KeePassXC: database and entry that hold the passphrase of the keys and,
+// as attachments, the key files (-keepass-db, -keepass-entry).
+var (
+	kpDB, kpEntry string
+	kp            *keepass.Client
+	kpAsked       bool // the passphrase of the entry was fetched already
+)
+
+// inKeePass marks a key that is read from an attachment of the entry.
+const inKeePass = "keepass:"
+
+// keepassClient returns the client for the configured entry, or nil.
+func keepassClient() *keepass.Client {
+	if kpDB == "" && kpEntry == "" {
+		return nil
 	}
-	return explicit
+	if kpDB == "" || kpEntry == "" {
+		fail(fmt.Errorf("KeePassXC needs both the database and the entry (-keepass-db, -keepass-entry)"))
+	}
+	if kp == nil || kp.DB != kpDB || kp.Entry != kpEntry {
+		kp, kpAsked = &keepass.Client{DB: kpDB, Entry: kpEntry, Options: strings.Fields(os.Getenv("TUFPUB_KEEPASS_OPTIONS")),
+			Master: func() ([]byte, error) {
+				tty, err := openTerminal()
+				if err != nil {
+					return nil, fmt.Errorf("the KeePassXC database needs its master password: %w", err)
+				}
+				defer tty.Close()
+				return readHidden(tty, "Master password of "+kpDB+": ")
+			}}, false
+	}
+	return kp
 }
 
-// passphrases holds the passphrases typed during this run. Keys that share
+// keyFor returns the key to sign role with: the file named with -key or
+// -sign, else <keys>/<role>.key, else the attachment <role>.key of the
+// KeePassXC entry, else nothing.
+func keyFor(role, explicit string) string {
+	switch {
+	case explicit != "":
+		return explicit
+	case keysDir != "":
+		return filepath.Join(keysDir, role+".key")
+	case keepassClient() != nil:
+		return inKeePass + role + ".key"
+	}
+	return ""
+}
+
+// haveKey reports whether the key named by keyFor can be expected to exist.
+func haveKey(path string) bool {
+	if strings.HasPrefix(path, inKeePass) {
+		return true
+	}
+	_, err := os.Stat(path)
+	return path != "" && err == nil
+}
+
+// passphrases holds the passphrases used during this run. Keys that share
 // a passphrase are opened without asking again.
 var passphrases [][]byte
 
+// privKey loads a private key: from a file, from standard input ("-") or
+// from KeePassXC. The passphrase of an encrypted key is taken from KeePassXC
+// if that is configured, else asked on the terminal.
 func privKey(path string) ed25519.PrivateKey {
 	if path == "" {
-		fail(fmt.Errorf("option -key or -keys is required"))
+		fail(fmt.Errorf("option -key or -keys is required, or a KeePassXC entry that holds the keys"))
 	}
+	var raw []byte
+	var err error
 	label := path
-	if path == "-" {
+	switch {
+	case strings.HasPrefix(path, inKeePass):
+		name := strings.TrimPrefix(path, inKeePass)
+		label = name + " in KeePassXC"
+		raw, err = keepassClient().Attachment(name)
+	case path == "-":
 		label = "the key on standard input"
-	} else {
-		for _, known := range passphrases {
-			k, err := tuf.ReadPrivateKey(path, nil, func() ([]byte, error) { return known, nil })
-			if err == nil {
-				return k
-			} else if !errors.Is(err, tuf.ErrPassphrase) {
-				fail(err)
-			}
+		raw, err = io.ReadAll(io.LimitReader(os.Stdin, 4096))
+	default:
+		raw, err = os.ReadFile(path)
+	}
+	fail(err)
+	if !tuf.IsEncryptedKey(raw) {
+		k, err := tuf.ReadPrivateKey("-", bytes.NewReader(raw), nil)
+		fail(err)
+		return k
+	}
+	if c := keepassClient(); c != nil && !kpAsked {
+		p, err := c.Passphrase()
+		fail(err)
+		passphrases, kpAsked = append(passphrases, p), true
+	}
+	for _, known := range passphrases {
+		k, err := tuf.DecryptKey(raw, known)
+		if err == nil {
+			return k
+		} else if !errors.Is(err, tuf.ErrPassphrase) {
+			fail(err)
 		}
 	}
-	var typed []byte
-	ask := askPassphrase(label)
-	k, err := tuf.ReadPrivateKey(path, os.Stdin, func() ([]byte, error) {
-		p, err := ask()
-		typed = p
-		return p, err
-	})
+	typed, err := askPassphrase(label)()
 	fail(err)
-	if typed != nil {
-		passphrases = append(passphrases, typed)
-	}
+	k, err := tuf.DecryptKey(raw, typed)
+	fail(err)
+	passphrases = append(passphrases, typed)
 	return k
 }
 
@@ -140,11 +211,9 @@ func privKey(path string) ed25519.PrivateKey {
 // -keys names where their keys are; otherwise it says what is left to do.
 func finish(r tuf.Repo) {
 	snapshot, timestamp := keyFor(tuf.Snapshot, ""), keyFor(tuf.Timestamp, "")
-	for _, f := range []string{snapshot, timestamp} {
-		if _, err := os.Stat(f); f == "" || err != nil {
-			fmt.Println("next: tufpub snapshot, then tufpub timestamp")
-			return
-		}
+	if !haveKey(snapshot) || !haveKey(timestamp) {
+		fmt.Println("next: tufpub snapshot, then tufpub timestamp")
+		return
 	}
 	v, err := r.WriteSnapshot(privKey(snapshot), lifetime(r, tuf.Snapshot, 0))
 	fail(err)
@@ -339,6 +408,15 @@ func run(cmd string, args []string) {
 	dir := fs.String("repo", ".", "repository directory (contains metadata/)")
 	fs.StringVar(&keysDir, "keys", os.Getenv("TUFPUB_KEYS"),
 		"directory with root.key, targets.key, snapshot.key and timestamp.key (default: $TUFPUB_KEYS); replaces -key, and commands that sign targets then sign snapshot and timestamp too")
+	if kpDB == "" {
+		kpDB = os.Getenv("TUFPUB_KEEPASS_DB")
+	}
+	if kpEntry == "" {
+		kpEntry = os.Getenv("TUFPUB_KEEPASS_ENTRY")
+	}
+	fs.StringVar(&kpDB, "keepass-db", kpDB, "KeePassXC database with the passphrase of the keys (default: $TUFPUB_KEEPASS_DB)")
+	fs.StringVar(&kpEntry, "keepass-entry", kpEntry,
+		"entry in that database: its password is the passphrase; without -keys the keys are read from its attachments <role>.key (default: $TUFPUB_KEEPASS_ENTRY)")
 
 	switch cmd {
 	case "version", "-version", "--version":
@@ -374,7 +452,12 @@ func run(cmd string, args []string) {
 		}
 		k := privKey(fs.Arg(0))
 		var passphrase []byte
-		if !*plain {
+		if c := keepassClient(); c != nil && !*plain {
+			// the passphrase kept in KeePassXC, so the key opens like the others
+			var err error
+			passphrase, err = c.Passphrase()
+			fail(err)
+		} else if !*plain {
 			passphrase = newPassphrase(fs.Arg(0))
 		}
 		fail(tuf.RewriteKey(fs.Arg(0), k, passphrase))
@@ -394,10 +477,10 @@ func run(cmd string, args []string) {
 		threshold := fs.Int("root-threshold", 1, "number of root signatures required")
 		days := fs.Int("days", 0, "lifetime of the root metadata in days")
 		fail(fs.Parse(args))
-		if keysDir != "" { // whatever is not named comes from the keys directory
-			if len(signers) == 0 {
-				signers = list{keyFor(tuf.Root, "")}
-			}
+		if len(signers) == 0 && keyFor(tuf.Root, "") != "" {
+			signers = list{keyFor(tuf.Root, "")}
+		}
+		if keysDir != "" { // public keys that are not named come from the keys directory
 			for role, l := range map[string]*list{tuf.Root: &root, tuf.Targets: &targets, tuf.Snapshot: &snapshot, tuf.Timestamp: &timestamp} {
 				if len(*l) == 0 {
 					*l = list{filepath.Join(keysDir, role+".pub")}
@@ -497,46 +580,104 @@ func run(cmd string, args []string) {
 	case "setup":
 		fail(fs.Parse(args))
 		r := tuf.Repo{Dir: *dir}
-		if keysDir == "" {
-			fail(fmt.Errorf("setup needs -keys <directory>: where the new keys are written, outside of the repository"))
-		}
-		repoAbs, err := filepath.Abs(r.Dir)
-		fail(err)
-		keysAbs, err := filepath.Abs(keysDir)
-		fail(err)
-		if rel, err := filepath.Rel(repoAbs, keysAbs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			fail(fmt.Errorf("the keys directory is inside the repository; private keys must stay outside of it"))
+		store := keepassClient()
+		if keysDir == "" && store == nil {
+			fail(fmt.Errorf("setup needs -keys <directory> (outside of the repository), or a KeePassXC entry to keep the keys in (-keepass-db, -keepass-entry), or both"))
 		}
 		if _, err := r.LoadRoot(); err == nil {
 			fail(fmt.Errorf("%s already has root metadata", r.Dir))
 		}
+		// where the key files are written: the keys directory, or a
+		// temporary one if they are kept in KeePassXC alone
+		out, temporary := keysDir, false
+		if out == "" {
+			base := ""
+			if st, err := os.Stat("/dev/shm"); err == nil && st.IsDir() {
+				base = "/dev/shm" // memory, not disk
+			}
+			tmp, err := os.MkdirTemp(base, "tufpub-keys-")
+			fail(err)
+			out, temporary = tmp, true
+		}
+		repoAbs, err := filepath.Abs(r.Dir)
+		fail(err)
+		keysAbs, err := filepath.Abs(out)
+		fail(err)
+		if rel, err := filepath.Rel(repoAbs, keysAbs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			fail(fmt.Errorf("the keys directory is inside the repository; private keys must stay outside of it"))
+		}
 		roles := []string{tuf.Root, tuf.Targets, tuf.Snapshot, tuf.Timestamp}
+		var files []string
 		for _, role := range roles {
 			for _, ext := range []string{".key", ".pub"} {
-				if _, err := os.Stat(filepath.Join(keysDir, role+ext)); err == nil {
-					fail(fmt.Errorf("%s exists already; setup only writes new keys", filepath.Join(keysDir, role+ext)))
+				files = append(files, role+ext)
+				if _, err := os.Stat(filepath.Join(out, role+ext)); err == nil {
+					fail(fmt.Errorf("%s exists already; setup only writes new keys", filepath.Join(out, role+ext)))
 				}
 			}
 		}
-		fail(os.MkdirAll(keysDir, 0o700))
-		passphrase := newPassphrase("the root, targets and snapshot keys")
+		var passphrase []byte
+		if store != nil {
+			exists, err := store.Exists()
+			fail(err)
+			if exists {
+				fail(fmt.Errorf("the KeePassXC entry %s exists already; setup only creates a new one", kpEntry))
+			}
+			fail(store.Create(40))
+			passphrase, err = store.Passphrase()
+			fail(err)
+			kpAsked = true
+			fmt.Printf("created the KeePassXC entry %s with a generated passphrase\n", kpEntry)
+		} else {
+			passphrase = newPassphrase("the root, targets and snapshot keys")
+		}
 		passphrases = append(passphrases, passphrase)
+		fail(os.MkdirAll(out, 0o700))
 		for _, role := range roles {
 			p := passphrase
 			if role == tuf.Timestamp {
 				p = nil // goes into a secret store for the scheduled refresh
 			}
-			id, err := tuf.GenerateKey(filepath.Join(keysDir, role), p)
+			id, err := tuf.GenerateKey(filepath.Join(out, role), p)
 			fail(err)
 			fmt.Printf("%-9s key ID %s\n", role, id)
 		}
-		run("init", []string{"-repo", r.Dir, "-keys", keysDir})
-		fmt.Printf(`
+		if store != nil {
+			for _, f := range files {
+				if err := store.Attach(f, filepath.Join(out, f)); err != nil {
+					fail(fmt.Errorf("%w\nthe new keys are in %s; nothing was written to the repository", err, out))
+				}
+			}
+			fmt.Printf("attached the %d key files to the KeePassXC entry\n", len(files))
+		}
+		run("init", []string{"-repo", r.Dir, "-keys", out})
+		if temporary {
+			keysDir = ""
+			fail(os.RemoveAll(out))
+		}
+		switch {
+		case temporary:
+			fmt.Printf(`
+The keys exist only in the KeePassXC entry %s. Back up the database.
+timestamp.key is NOT encrypted: store its content as the secret of the job that
+refreshes the timestamp:
+  keepassxc-cli attachment-export --stdout <database> %s timestamp.key
+`, kpEntry, kpEntry)
+		case store != nil:
+			fmt.Printf(`
+The keys are in %s, with a copy in the KeePassXC entry %s.
+timestamp.key is NOT encrypted: store its content as the secret of the job that
+refreshes the timestamp, then encrypt the local file: tufpub passwd %s
+`, keysDir, kpEntry, filepath.Join(keysDir, "timestamp.key"))
+		default:
+			fmt.Printf(`
 The keys are in %s. root, targets and snapshot share the passphrase you
 typed; "tufpub passwd" gives one of them its own. timestamp.key is NOT encrypted:
-store its content as the secret of the job that refreshes the timestamp.
+store its content as the secret of the job that refreshes the timestamp, then
+encrypt the local file: tufpub passwd %s
 Back up the directory and the passphrase in different places.
-`, keysDir)
+`, keysDir, filepath.Join(keysDir, "timestamp.key"))
+		}
 
 	case "release":
 		from := fs.String("from", "", "directory written by fetch; replaces -zip, -package and -changelog")

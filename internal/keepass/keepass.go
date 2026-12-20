@@ -1,0 +1,141 @@
+// Package keepass reads and writes one entry of a KeePassXC database through
+// keepassxc-cli: the passphrase of the signing keys as the entry's password,
+// the key files as its attachments.
+package keepass
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os/exec"
+	"path"
+	"strings"
+)
+
+// Program is the command line client of KeePassXC.
+const Program = "keepassxc-cli"
+
+// Client addresses one entry of one database.
+type Client struct {
+	DB    string // path of the .kdbx file
+	Entry string // path of the entry inside the database, e.g. "tufpub/updates"
+	// Options are passed to every call, e.g. "--key-file", "/path" or
+	// "--no-password" for a database that is opened with a key file alone.
+	Options []string
+	// Master returns the master password of the database. It is called
+	// once; the password is handed to keepassxc-cli on standard input,
+	// never as an argument.
+	Master func() ([]byte, error)
+
+	master    []byte
+	hasMaster bool
+	run       func(stdin []byte, args ...string) (stdout, stderr []byte, err error) // nil: execute Program
+}
+
+// NeedsMaster reports whether the database is opened with a password.
+func (c *Client) NeedsMaster() bool {
+	for _, o := range c.Options {
+		if o == "--no-password" {
+			return false
+		}
+	}
+	return true
+}
+
+func execute(stdin []byte, args ...string) ([]byte, []byte, error) {
+	cmd := exec.Command(Program, args...)
+	var out, errOut bytes.Buffer
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(stdin), &out, &errOut
+	err := cmd.Run()
+	if errors.Is(err, exec.ErrNotFound) {
+		err = fmt.Errorf("%s is not installed or not in PATH", Program)
+	}
+	return out.Bytes(), errOut.Bytes(), err
+}
+
+// call runs one keepassxc-cli command on the database. extra follows the
+// database path on the command line.
+func (c *Client) call(command string, flags []string, extra ...string) ([]byte, error) {
+	if c.NeedsMaster() && !c.hasMaster {
+		if c.Master == nil {
+			return nil, fmt.Errorf("the KeePassXC database needs its master password")
+		}
+		m, err := c.Master()
+		if err != nil {
+			return nil, err
+		}
+		c.master, c.hasMaster = m, true
+	}
+	args := append([]string{command, "--quiet"}, c.Options...)
+	args = append(args, flags...)
+	args = append(args, c.DB)
+	args = append(args, extra...)
+	var stdin []byte
+	if c.NeedsMaster() {
+		stdin = append(append([]byte{}, c.master...), '\n')
+	}
+	run := c.run
+	if run == nil {
+		run = execute
+	}
+	out, errOut, err := run(stdin, args...)
+	if err != nil {
+		msg := strings.TrimSpace(string(errOut))
+		if msg == "" {
+			msg = "wrong master password or key file? (" + err.Error() + ")"
+		}
+		return nil, fmt.Errorf("%s %s: %s", Program, command, msg)
+	}
+	return out, nil
+}
+
+// Passphrase returns the password of the entry.
+func (c *Client) Passphrase() ([]byte, error) {
+	out, err := c.call("show", []string{"--show-protected", "--attributes", "Password"}, c.Entry)
+	if err != nil {
+		return nil, err
+	}
+	p := bytes.TrimRight(out, "\r\n")
+	if len(p) == 0 {
+		return nil, fmt.Errorf("the KeePassXC entry %s has no password", c.Entry)
+	}
+	return p, nil
+}
+
+// Attachment returns the content of one attachment of the entry.
+func (c *Client) Attachment(name string) ([]byte, error) {
+	return c.call("attachment-export", []string{"--stdout"}, c.Entry, name)
+}
+
+// Exists reports whether the entry is in the database. Any failure other
+// than a missing entry, such as a wrong master password, is returned.
+func (c *Client) Exists() (bool, error) {
+	_, err := c.call("show", nil, c.Entry)
+	if err != nil && strings.Contains(err.Error(), "Could not find entry") {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// Create adds the entry with a generated password of length characters,
+// creating its groups as needed.
+func (c *Client) Create(length int) error {
+	group := ""
+	for _, part := range strings.Split(path.Dir(c.Entry), "/") {
+		if part == "." || part == "" {
+			continue
+		}
+		group = path.Join(group, part)
+		if _, err := c.call("mkdir", nil, group); err != nil && !strings.Contains(err.Error(), "already exists") {
+			return err
+		}
+	}
+	_, err := c.call("add", []string{"--generate", "--length", fmt.Sprint(length)}, c.Entry)
+	return err
+}
+
+// Attach stores file as the attachment name of the entry.
+func (c *Client) Attach(name, file string) error {
+	_, err := c.call("attachment-import", nil, c.Entry, name, file)
+	return err
+}

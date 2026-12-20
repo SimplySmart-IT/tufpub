@@ -83,63 +83,55 @@ useless without it. So:
 - keep `root.key` on a separate medium. It is needed once a year and when
   keys change.
 
-#### Recommended: passphrase and backup in KeePassXC
+#### Recommended: passphrase and keys in KeePassXC
 
-Keep one entry per repository in [KeePassXC](https://keepassxc.org): the passphrase as its password, the key
-files as attachments. The database is then the backup of the keys, and the passphrase is never typed from memory
-or written down elsewhere.
-
-In the application: create the entry, let it generate a password of 32 characters or more, use that as the
-passphrase in `tufpub setup`, then add the files under "Advanced > Attachments". Or on the command line:
+`tufpub` can work with one entry of a [KeePassXC](https://keepassxc.org) database: the password of the entry is
+the passphrase of the keys, the key files are its attachments. You then type only the master password of the
+database, once per command. Tell `tufpub` which entry, in `~/.bashrc` or `~/.zshrc`:
 
 ```sh
-db=~/Passwords.kdbx  entry=tufpub/<repository name>
-keepassxc-cli mkdir "$db" tufpub
-keepassxc-cli add --generate --length 32 "$db" "$entry"
-keepassxc-cli clip "$db" "$entry"                 # passphrase to the clipboard, for the prompts of setup
-tufpub setup -repo . -keys "$TUFPUB_KEYS"
-for f in root.key targets.key snapshot.key timestamp.key root.pub targets.pub snapshot.pub timestamp.pub; do
-    keepassxc-cli attachment-import "$db" "$entry" "$f" "$TUFPUB_KEYS/$f"
-done
+export TUFPUB_KEEPASS_DB=~/Passwords.kdbx
+export TUFPUB_KEEPASS_ENTRY=tufpub/<repository name>
+# only if the database needs more than its password, e.g. a key file:
+# export TUFPUB_KEEPASS_OPTIONS="--key-file /path/to/file"
 ```
 
-After that, store the content of `timestamp.key` as the secret of the scheduled job, then encrypt the local
-copy with `tufpub passwd "$TUFPUB_KEYS/timestamp.key"` and the same passphrase. The attachment in KeePassXC stays
-the unencrypted one, in case the secret has to be set again.
-
-Day to day, `keepassxc-cli clip "$db" "$entry"` (or copying it in the application) puts the passphrase on the
-clipboard for the prompt of `publish`; KeePassXC clears the clipboard after a few seconds.
-
-A key can also be used straight from the database, without a file on disk:
+`-keepass-db` and `-keepass-entry` do the same on a single call. `keepassxc-cli`, which comes with KeePassXC, must
+be installed. Then:
 
 ```sh
-keepassxc-cli attachment-export --stdout "$db" "$entry" timestamp.key | tufpub timestamp -repo . -key -
+tufpub setup -repo .       # creates the entry with a generated passphrase, the keys, and the root metadata
+tufpub publish -repo . -source owner/extension -tag 2.1.0
 ```
 
-To restore the keys on a new machine, export each attachment into the keys directory
-(`keepassxc-cli attachment-export "$db" "$entry" root.key "$TUFPUB_KEYS/root.key"`, and so on) and run
-`chmod 700 "$TUFPUB_KEYS"; chmod 600 "$TUFPUB_KEYS"/*.key`.
+There are two ways to use it, chosen by whether a keys directory is set:
 
-Back up the KeePassXC database itself, and remember that whoever opens it holds both the keys and the passphrase:
-protect it with a strong master password, and a key file or hardware key if you can.
+| | Keys | You get |
+|---|---|---|
+| without `-keys` / `TUFPUB_KEYS` | only in the KeePassXC entry; read from there for every signature | no key file on disk at all (`setup` writes them to memory, `/dev/shm`, for the moment it needs them) |
+| with `-keys` / `TUFPUB_KEYS` | encrypted in the keys directory, with a copy in the entry as backup | signing also works when the database is not at hand, with the passphrase typed |
 
-A repository is one directory (`-repo`); the tool has no built-in host or
-project, so several repositories can live side by side. An optional
-`tufpub.json` in that directory sets the lifetimes:
+In both, `setup` refuses an entry that exists already, and the master password is handed to `keepassxc-cli` on
+standard input, never on the command line.
 
-```json
-{
-  "expiry_days": {"root": 365, "targets": 180, "snapshot": 14, "timestamp": 7},
-  "retention": "all"
-}
+The timestamp key is stored unencrypted, because a scheduled job needs it. Take it from the entry to set that
+job's secret:
+
+```sh
+keepassxc-cli attachment-export --stdout "$TUFPUB_KEEPASS_DB" "$TUFPUB_KEEPASS_ENTRY" timestamp.key
 ```
 
-The same file holds `base_url` (see "What an extension has to provide") and `tag_signers` (see "Checking who
-created the tag").
+With a keys directory, encrypt the local copy afterwards: `tufpub passwd "$TUFPUB_KEYS/timestamp.key"` gives it
+the passphrase of the entry, so it opens like the others.
 
-The default lifetime of the snapshot suits a setup where a scheduled job signs snapshot and timestamp. If a person
-signs the snapshot with each release and only the timestamp is refreshed automatically, give the snapshot the
-lifetime of the targets (`"snapshot": 180`), otherwise it expires two weeks after the last release.
+To restore a keys directory on a new machine, export each attachment into it
+(`keepassxc-cli attachment-export "$TUFPUB_KEEPASS_DB" "$TUFPUB_KEEPASS_ENTRY" root.key "$TUFPUB_KEYS/root.key"`,
+and so on) and run `chmod 700 "$TUFPUB_KEYS"; chmod 600 "$TUFPUB_KEYS"/*.key`.
+
+Whoever opens the database holds both the keys and the passphrase: protect it with a strong master password, and
+a key file or hardware key if you can, and back it up. A key that should not live there, such as the root key of
+a repository others rely on, can have its own passphrase and place: name it with `-key` or `-sign`, and it is
+asked for on the terminal.
 
 ### Signed attributes of a target
 
