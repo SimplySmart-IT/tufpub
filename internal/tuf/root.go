@@ -79,7 +79,8 @@ func (r Repo) RootStatus() (RootStatus, error) {
 // set of each role it names; roles it does not name keep their keys.
 type RootChange struct {
 	Keys          map[string][]ed25519.PublicKey
-	RootThreshold int // 0 keeps the current threshold
+	Add           map[string][]ed25519.PublicKey // keys added to those a role has, e.g. of a further signer
+	RootThreshold int                            // 0 keeps the current threshold
 	Days          int
 }
 
@@ -122,6 +123,17 @@ func (r Repo) RotateRoot(c RootChange, signers []ed25519.PrivateKey) (RootStatus
 				if err := root.Signed.RevokeKey(id, role); err != nil {
 					return RootStatus{}, err
 				}
+			}
+		}
+	}
+	for _, role := range Roles {
+		for _, pub := range c.Add[role] {
+			key, _, err := LegacyKey(pub)
+			if err != nil {
+				return RootStatus{}, err
+			}
+			if err := root.Signed.AddKey(key, role); err != nil {
+				return RootStatus{}, err
 			}
 		}
 	}

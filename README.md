@@ -43,26 +43,37 @@ another one):
 ```
 tufpub  ·  signed updates for Joomla extensions
 
-Repository /home/me/updates.example.org
-Published  https://updates.example.org
-Keys       KeePassXC entry tufpub/updates.example.org
+Update host  Directory  /home/me/updates.example.org
+             Address    https://updates.example.org
+             Transfer   KeePassXC entry tufpub/update-host
+Signing      Keys       KeePassXC entry tufpub/updates.example.org
+Forgejo      Server     https://git.example.org
+             API token  KeePassXC entry tufpub/forgejo
 
-root       v1     364 days left
-targets    v7     171 days left  12 files in 2 extension directories
-snapshot   v7     171 days left
-timestamp  v212   6 days left
+Metadata     root       v1     364 days left
+             targets    v7     171 days left  12 files, 2 extensions
+             snapshot   v7     171 days left
+             timestamp  v212   6 days left
 
-› Publish a release  download a published release, check it, confirm, sign
-  Correct a changelog
-  Withdraw an archive
-  Renew snapshot and timestamp
-  Published files
-  Settings of this repository
-  Repository and keys
+Release      › 1  Publish a release  download a published release, check it, confirm, sign
+               2  Transfer to the update host
+
+Maintenance       Renew snapshot and timestamp
+                  Correct a changelog
+                  Withdraw an archive
+                  Published files
+
+Setup             Settings of this repository
+                  Repository and keys
 ```
 
-The panel shows when each role expires: yellow in the last fifth of its lifetime, red once expired. In a directory
-without metadata the menu offers `setup` instead.
+The upper half shows the state, the lower half what can be done; both are grouped, with the heading in front of
+the first line of its group. "Release" lists the steps of a release in their order; after a step that signed
+something, the menu moves on to the transfer and says so. With more than one signer, "Add my signature" appears
+between the two. "Metadata" shows when each role expires: yellow in the last fifth of its lifetime, red once
+expired; what needs attention is repeated as a line starting with `!`, with what to do about it. In a directory
+without metadata the menu offers `setup` instead. In a terminal with fewer than 32 lines the blank lines and
+the settings that are fine are left out.
 
 The menu signs nothing itself. It asks for the values a command needs (repository and tag of a release, the
 archive to withdraw, ...) and runs that command in a pane of its own, below the command line it runs. You stay
@@ -520,9 +531,72 @@ by the keys of both versions. `root` writes the new version with the
 signatures it is given and reports what is missing; each further key holder
 runs `root-sign`. `status` fails until both thresholds are met.
 
-Not built yet: preparing a release from a forge, the review step before
-signing, uploading to the update host, withdrawing a release in one step
-(today: `targets -remove`), encrypted key files.
+### Several signers
+
+One signature is enough for a release; further signers can add theirs. Every signer has keys of their own, so a
+signature tells who it was, and a signer who leaves is removed without touching the keys of the others.
+
+**A further signer joins.** In a checkout of the repository, with a keys directory or KeePassXC entry of their
+own:
+
+```bash
+tufpub join -repo . -out /tmp/my-keys      # creates targets, snapshot and timestamp keys, all encrypted
+```
+
+It prints the key IDs and writes three `signer-*.pub` files. These are not secret. A holder of a root key
+has to make sure the files really come from the new signer before adding them. Do not rely on the way the files
+were sent: call the new signer and compare the key IDs. `tufpub root` prints the IDs of the files you received
+and waits; the new signer reads out those that `tufpub join` printed. If they match, type `yes`, then commit the
+new root version:
+
+```bash
+tufpub root -add-targets signer-targets.pub -add-snapshot signer-snapshot.pub -add-timestamp signer-timestamp.pub
+```
+
+`join` creates no root key: a further signer can publish and sign along, but cannot add or remove signers.
+To give somebody a root key as well, see "Replacing root keys".
+
+**Removing a signer.** There are two kinds of option, and they differ:
+
+| Option | Effect |
+|---|---|
+| `-add-targets <file>` | the role keeps its keys and gets this one in addition |
+| `-targets <file>` | the role gets exactly the keys named, every other key is dropped |
+
+The same holds for `-add-snapshot` / `-snapshot` and `-add-timestamp` / `-timestamp`. To remove a signer, name the
+public keys of everybody who stays, once per role:
+
+```bash
+tufpub root -targets me/targets.pub -snapshot me/snapshot.pub -timestamp me/timestamp.pub
+```
+
+A key that is not named is no longer trusted from this root version on. Keep the `.pub` files of all signers
+for that; the key of the scheduled timestamp refresh is the `timestamp.pub` of the first signer.
+
+**Publishing** is the same for everybody: `tufpub publish` signs with the signer's own keys.
+
+**Signing along.** After a pull, a further signer adds a signature to what another one published:
+
+```bash
+tufpub cosign -repo .      # in the menu: "Add my signature"
+```
+
+It shows who signed the newest targets version and what it changed compared with the version before, compares
+every file below `targets/` with the signed hash, and asks before it signs. What is signed stays the same; the
+file gets one more signature. Because the snapshot records the hash of that file, snapshot and timestamp are
+written again. Commit, push and transfer as after a release. `tufpub status` and the menu show that 2 of 2
+signers signed.
+
+Things to know:
+
+- The signature is added to a version that may already be on the update host: `N.targets.json` changes its
+  content under the same name. Clients handle that, the new snapshot names the new hash. Do not let a cache in
+  front of the host keep metadata files for long.
+- A site accepts a release as soon as one trusted signer signed it. Further signatures are a record of who else
+  checked it. To make two signatures a condition, the threshold of the targets role would have to be raised;
+  the tool does not offer that yet.
+- The scheduled timestamp refresh keeps using the timestamp key stored as its secret. A signer's own timestamp
+  key is for the timestamp written right after publishing or signing along.
 
 ## Rules the tool enforces for php-tuf
 

@@ -271,3 +271,45 @@ func TestSSHConfig(t *testing.T) {
 		t.Errorf("without key and password:\n%s", agent)
 	}
 }
+
+func TestMenuGroups(t *testing.T) {
+	keys := func(s uiState) string {
+		var out []string
+		for _, a := range uiActions(s) {
+			out = append(out, a.Group+":"+a.Key)
+		}
+		return strings.Join(out, " ")
+	}
+	if got := keys(uiState{}); got != "Setup:setup Setup:config Setup:switch" {
+		t.Errorf("empty directory: %s", got)
+	}
+	one := uiState{initialised: true}
+	if got := keys(one); got != "Release:publish Release:deploy Maintenance:renew Maintenance:changelog Maintenance:withdraw Maintenance:list Setup:config Setup:switch" {
+		t.Errorf("one signer: %s", got)
+	}
+	two := uiState{initialised: true, signers: tuf.TargetsSigners{Version: 4, Signed: []string{"a"}, Trusted: []string{"a", "b"}}}
+	if got := keys(two); !strings.HasPrefix(got, "Release:publish Release:cosign Release:deploy ") {
+		t.Errorf("two signers: %s", got)
+	}
+	// after something was signed the transfer is next; after the transfer nothing
+	if i := nextStep(two, "publish"); i != 2 || uiActions(two)[i].Key != "deploy" {
+		t.Errorf("after publish: %d", i)
+	}
+	if nextStep(two, "deploy") != -1 || nextStep(two, "list") != -1 {
+		t.Error("the transfer and the list have no next step")
+	}
+
+	now := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	two.config.ExpiryDays = map[string]int{tuf.Snapshot: 14, tuf.Timestamp: 7}
+	two.roles = []tuf.RoleStatus{
+		{Role: tuf.Snapshot, Expires: now.Add(24 * time.Hour)},
+		{Role: tuf.Timestamp, Expires: now.Add(6 * 24 * time.Hour)},
+	}
+	todo := two.todo(now)
+	if len(todo) != 2 || !strings.HasPrefix(todo[0], "snapshot: ") || !strings.Contains(todo[1], "1 of 2 signers signed") {
+		t.Errorf("todo: %q", todo)
+	}
+	if got := one.todo(now); len(got) != 0 {
+		t.Errorf("nothing to do: %q", got)
+	}
+}

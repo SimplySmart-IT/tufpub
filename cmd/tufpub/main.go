@@ -42,6 +42,8 @@ Usage: tufpub                    menu on the terminal (same as "tufpub ui")
   init                create root metadata for a new repository
   root                write the next root version (replace keys, change threshold, renew)
   root-sign           add one more signature to the newest root version
+  join                create the keys of one more signer; a root key holder then adds them with root -add-...
+  cosign              add your signature to the newest targets version another signer published
   targets             add or remove targets and sign the next targets version
   fetch               download a published release (ZIP, changelog.xml, package.json) from Forgejo
   release             check an extension archive, show what would be published, and sign it
@@ -51,7 +53,7 @@ Usage: tufpub                    menu on the terminal (same as "tufpub ui")
   deploy              transfer the repository to the update host with its scripts/deploy.sh
   snapshot            sign the next snapshot version
   timestamp           sign timestamp.json (also used for the daily refresh)
-  list                list the paths in the newest targets metadata
+  list                list the published files: archives, updates.xml and changelog.xml
   status              show version and expiry of every role; exit 1 if something needs attention
   version             print the version of this program
 
@@ -252,6 +254,15 @@ func finish(r tuf.Repo) {
 	fail(err)
 	fmt.Printf("wrote metadata/timestamp.json, version %d\n", v)
 	fmt.Println("all roles are signed; commit and push, or deploy")
+}
+
+// shortIDs shows key IDs the way status and keygen print them, shortened.
+func shortIDs(ids []string) string {
+	short := make([]string, len(ids))
+	for i, id := range ids {
+		short[i] = id[:min(12, len(id))]
+	}
+	return fmt.Sprintf("%d key(s): %s", len(ids), strings.Join(short, ", "))
 }
 
 // doFetch downloads a release into out and prints what it got.
@@ -628,16 +639,21 @@ func run(cmd string, args []string) {
 		run("release", next)
 		cleanup()
 
-	case "setup":
+	case "setup", "join":
+		// join: the keys of one more signer, for a repository that exists
+		joining := cmd == "join"
+		pubOut := fs.String("out", ".", "join: directory the public keys are written to, to hand them to a root key holder")
 		fail(fs.Parse(args))
 		loadLimits(*dir)
 		r := tuf.Repo{Dir: *dir}
 		store := keepassClient()
 		if keysDir == "" && store == nil {
-			fail(fmt.Errorf("setup needs -keys <directory> (outside of the repository), or a KeePassXC entry to keep the keys in (-keepass-db, -keepass-entry), or both"))
+			fail(fmt.Errorf("%s needs -keys <directory> (outside of the repository), or a KeePassXC entry to keep the keys in (-keepass-db, -keepass-entry), or both", cmd))
 		}
-		if _, err := r.LoadRoot(); err == nil {
-			fail(fmt.Errorf("%s already has root metadata", r.Dir))
+		if _, err := r.LoadRoot(); err == nil && !joining {
+			fail(fmt.Errorf("%s already has root metadata; \"tufpub join\" creates the keys of one more signer", r.Dir))
+		} else if err != nil && joining {
+			fail(fmt.Errorf("%s has no root metadata yet: the first signer runs \"tufpub setup\"", r.Dir))
 		}
 		// a database that is not there yet is created first, before any key exists
 		if store != nil && store.Missing() {
@@ -667,6 +683,9 @@ func run(cmd string, args []string) {
 			fail(fmt.Errorf("the keys directory is inside the repository; private keys must stay outside of it"))
 		}
 		roles := []string{tuf.Root, tuf.Targets, tuf.Snapshot, tuf.Timestamp}
+		if joining {
+			roles = roles[1:] // the root keys stay with those who have them
+		}
 		var files []string
 		for _, role := range roles {
 			for _, ext := range []string{".key", ".pub"} {
@@ -689,13 +708,13 @@ func run(cmd string, args []string) {
 			kpAsked = true
 			fmt.Printf("created the KeePassXC entry %s with a generated passphrase\n", kpEntry)
 		} else {
-			passphrase = newPassphrase("the root, targets and snapshot keys")
+			passphrase = newPassphrase("your keys")
 		}
 		passphrases = append(passphrases, passphrase)
 		fail(os.MkdirAll(out, 0o700))
 		for _, role := range roles {
 			p := passphrase
-			if role == tuf.Timestamp {
+			if role == tuf.Timestamp && !joining {
 				p = nil // goes into a secret store for the scheduled refresh
 			}
 			id, err := tuf.GenerateKey(filepath.Join(out, role), p)
@@ -709,6 +728,31 @@ func run(cmd string, args []string) {
 				}
 			}
 			fmt.Printf("attached the %d key files to the KeePassXC entry\n", len(files))
+		}
+		if joining {
+			fail(os.MkdirAll(*pubOut, 0o755))
+			var add []string
+			for _, role := range roles {
+				pub, err := os.ReadFile(filepath.Join(out, role+".pub"))
+				fail(err)
+				name := filepath.Join(*pubOut, "signer-"+role+".pub")
+				fail(os.WriteFile(name, pub, 0o644))
+				add = append(add, "-add-"+role+" "+name)
+			}
+			if temporary {
+				keysDir = ""
+				fail(os.RemoveAll(out))
+			}
+			fmt.Printf(`
+Your keys are created. They sign nothing yet: a holder of a root key has to add
+the public keys to the repository first. Hand over the three signer-*.pub files
+(they are not secret); the root key holder checks the key IDs above with you
+over another channel and then runs:
+  tufpub root %s
+and commits the new root version. After that you can publish, and add your
+signature to what others published with: tufpub cosign
+`, strings.Join(add, " "))
+			return
 		}
 		run("init", []string{"-repo", r.Dir, "-keys", out})
 		if temporary {
@@ -952,11 +996,36 @@ Back up the directory and the passphrase in different places.
 			sets[role] = new(list)
 			fs.Var(sets[role], role, "public key file; replaces all keys of the "+role+" role (repeatable)")
 		}
+		adds := map[string]*list{}
+		for _, role := range []string{tuf.Targets, tuf.Snapshot, tuf.Timestamp} {
+			adds[role] = new(list)
+			fs.Var(adds[role], "add-"+role, "public key file; added to the keys of the "+role+" role, e.g. of one more signer (repeatable)")
+		}
+		addYes := fs.Bool("yes", false, "do not ask whether the key IDs of added keys were compared")
 		fs.Var(&signers, "sign", "private root key file (repeatable); old and new root keys must sign")
 		threshold := fs.Int("root-threshold", 0, "new number of root signatures required (0 keeps it)")
 		days := fs.Int("days", 0, "lifetime in days")
 		fail(fs.Parse(args))
-		change := tuf.RootChange{Keys: map[string][]ed25519.PublicKey{}, RootThreshold: *threshold}
+		change := tuf.RootChange{Keys: map[string][]ed25519.PublicKey{}, Add: map[string][]ed25519.PublicKey{}, RootThreshold: *threshold}
+		for _, role := range []string{tuf.Targets, tuf.Snapshot, tuf.Timestamp} {
+			if paths := adds[role]; len(*paths) > 0 {
+				change.Add[role] = pubKeys(*paths)
+				for _, pub := range change.Add[role] {
+					_, id, err := tuf.LegacyKey(pub)
+					fail(err)
+					fmt.Printf("adding %-9s key ID %s\n", role, id)
+				}
+			}
+		}
+		// the IDs are what the new signer saw when the keys were created
+		if len(change.Add) > 0 && !*addYes && confirm("Compare these key IDs with the signer. Type yes if they match: ", false) != "yes" {
+			fail(fmt.Errorf("nothing was changed"))
+		}
+		if len(signers) == 0 {
+			if k := keyFor(tuf.Root, ""); haveKey(k) {
+				signers = append(signers, k) // the root key of -keys or of the KeePassXC entry
+			}
+		}
 		for role, paths := range sets {
 			if len(*paths) > 0 {
 				change.Keys[role] = pubKeys(*paths)
@@ -971,6 +1040,63 @@ Back up the directory and the passphrase in different places.
 		st, err := r.RotateRoot(change, privs)
 		fail(err)
 		printRoot(st)
+
+	case "cosign":
+		key := fs.String("key", "", "private targets key file, or - for standard input")
+		yes := fs.Bool("yes", false, "do not ask before signing")
+		fail(fs.Parse(args))
+		r := tuf.Repo{Dir: *dir}
+		who, err := r.TargetsSigners()
+		fail(err)
+		if who.Version == 0 {
+			fail(fmt.Errorf("there is no targets metadata to sign yet"))
+		}
+		change, err := r.TargetsChange()
+		fail(err)
+		fmt.Printf("targets version %d, signed by %s\n", who.Version, shortIDs(who.Signed))
+		if who.Version > 1 {
+			fmt.Printf("compared with version %d:\n", who.Version-1)
+		} else {
+			fmt.Println("the first version:")
+		}
+		for _, p := range change.Added {
+			fmt.Println("  added   ", p)
+		}
+		for _, p := range change.Changed {
+			fmt.Println("  changed ", p)
+		}
+		for _, p := range change.Removed {
+			fmt.Println("  removed ", p)
+		}
+		if len(change.Added)+len(change.Changed)+len(change.Removed) == 0 {
+			fmt.Println("  nothing but the expiry date")
+		}
+		// what is here is compared with what the version says; an archive that is not here cannot be
+		infos, err := r.TargetInfos()
+		fail(err)
+		missing := 0
+		for _, in := range infos {
+			data, err := os.ReadFile(filepath.Join(r.Dir, "targets", filepath.FromSlash(in.Path)))
+			if err != nil {
+				missing++
+				continue
+			}
+			if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != in.SHA256 {
+				fail(fmt.Errorf("targets/%s differs from what version %d says; do not sign", in.Path, who.Version))
+			}
+		}
+		fmt.Printf("%d of %d files are here and match", len(infos)-missing, len(infos))
+		if missing > 0 {
+			fmt.Printf("; %d are not in <repo>/targets and were not compared", missing)
+		}
+		fmt.Println()
+		if !*yes && confirm("Type yes to add your signature: ", *key == "-") != "yes" {
+			fail(fmt.Errorf("nothing was signed"))
+		}
+		who, err = r.SignTargets(privKey(keyFor(tuf.Targets, *key)))
+		fail(err)
+		fmt.Printf("wrote metadata/%d.targets.json, now signed by %s\n", who.Version, shortIDs(who.Signed))
+		finish(r)
 
 	case "root-sign":
 		key := fs.String("key", "", "private root key file, or - for standard input")
@@ -1001,6 +1127,9 @@ Back up the directory and the passphrase in different places.
 			extra := ""
 			if s.Role == tuf.Targets {
 				extra = fmt.Sprintf(", %d targets", s.Targets)
+				if who, err := r.TargetsSigners(); err == nil && len(who.Trusted) > 1 {
+					extra += fmt.Sprintf(", signed by %d of %d signers", len(who.Signed), len(who.Trusted))
+				}
 			}
 			fmt.Printf("%-9s version %-4d expires %s (%.1f days)%s%s\n", s.Role, s.Version,
 				s.Expires.Format(time.RFC3339), left.Hours()/24, extra, note)

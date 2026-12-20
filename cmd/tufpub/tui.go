@@ -76,6 +76,7 @@ type uiState struct {
 	config      tuf.Config
 	paths       []string // all target paths
 	sources     []string // Forgejo repositories releases were published from
+	signers     tuf.TargetsSigners
 	err         error
 }
 
@@ -99,6 +100,7 @@ func loadState(r tuf.Repo) uiState {
 	}
 	if len(s.roles) > 1 {
 		s.paths, s.err = r.TargetPaths()
+		s.signers, _ = r.TargetsSigners()
 	}
 	return s
 }
@@ -239,6 +241,7 @@ func completePath(value string, dirsOnly bool) (string, []string) {
 // uiAction is one entry of the menu.
 type uiAction struct {
 	Key, Label, Hint string
+	Group            string                                    // heading it is listed under, set by uiActions
 	Fields           func(s uiState) []uiField                 // form to fill in first, if any
 	Pick             func(s uiState) []string                  // or: a list to choose one line from
 	Args             func(f []uiField, picked string) []string // arguments of the command to run
@@ -247,8 +250,83 @@ type uiAction struct {
 	Apply            func(m *uiModel, f []uiField) error       // or: change the menu itself, run nothing
 }
 
+// The menu is grouped by what one does when: the steps of a release in their
+// order, what is needed now and then, and the settings.
+const (
+	groupRelease = "Release"
+	groupUpkeep  = "Maintenance"
+	groupSetup   = "Setup"
+)
+
+var uiGroups = []struct {
+	Name string
+	Keys []string
+}{
+	{groupRelease, []string{"publish", "cosign", "deploy"}},
+	{groupUpkeep, []string{"renew", "changelog", "withdraw", "list"}},
+	{groupSetup, []string{"setup", "config", "switch"}},
+}
+
+// uiActions is the menu, in the order shown. The last two entries are always
+// the settings, which the keys e and s rely on.
 func uiActions(s uiState) []uiAction {
-	return append(uiCommands(s), uiConfig, uiSwitch)
+	all := append(uiCommands(s), uiConfig, uiSwitch)
+	var out []uiAction
+	for _, g := range uiGroups {
+		for _, key := range g.Keys {
+			for _, a := range all {
+				if a.Key != key {
+					continue
+				}
+				if key == "cosign" && len(s.signers.Trusted) < 2 {
+					continue // nobody else to sign along with
+				}
+				a.Group = g.Name
+				out = append(out, a)
+			}
+		}
+	}
+	return out
+}
+
+// nextStep is the menu entry that follows a command that signed something:
+// the transfer. It returns -1 if there is none.
+func nextStep(s uiState, done string) int {
+	switch done {
+	case "publish", "cosign", "renew", "changelog", "withdraw":
+		for i, a := range uiActions(s) {
+			if a.Key == "deploy" {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// todo lists what needs attention, derived from the metadata alone.
+func (s uiState) todo(now time.Time) []string {
+	var out []string
+	if !s.initialised || s.err != nil {
+		return nil
+	}
+	for _, r := range s.roles {
+		note, level := expiryNote(r, s.config.ExpiryDays[r.Role], now)
+		if level == 0 {
+			continue
+		}
+		what := "run \"Renew snapshot and timestamp\""
+		switch r.Role {
+		case tuf.Root:
+			what = "write the next root version with \"tufpub root\""
+		case tuf.Targets:
+			what = "the next release renews it, or \"tufpub targets\" without changes"
+		}
+		out = append(out, fmt.Sprintf("%s: %s. To do: %s.", r.Role, note, what))
+	}
+	if n, all := len(s.signers.Signed), len(s.signers.Trusted); all > 1 && n < all {
+		out = append(out, fmt.Sprintf("targets version %d: %d of %d signers signed. That is enough; the others can add theirs.", s.signers.Version, n, all))
+	}
+	return out
 }
 
 // uiConfig edits the settings of the open repository that live in its
@@ -259,7 +337,7 @@ var uiConfig = uiAction{
 	Fields: func(s uiState) []uiField {
 		return []uiField{
 			{Section: "Stored in tufpub.json of the repository", Label: "Update address", Value: s.config.BaseURL,
-				Hint: "where sites fetch updates, e.g. https://updates.example.org"},
+				Hint: "address of the update host that Joomla sites ask for updates, e.g. https://updates.example.org"},
 			{Label: "Forgejo server", Value: s.config.Server, Optional: true,
 				Hint: "where releases are downloaded from, e.g. https://git.example.org"},
 		}
@@ -439,7 +517,7 @@ func uiCommands(s uiState) []uiAction {
 			Key: "withdraw", Label: "Withdraw an archive",
 			Hint:    "take a published archive back",
 			Pick:    func(s uiState) []string { return s.archives() },
-			Confirm: "Withdraw this archive? Sites will no longer be offered it.",
+			Confirm: "Withdraw this archive? Joomla sites that use it will no longer be offered this version.",
 			Args:    func(_ []uiField, picked string) []string { return []string{"withdraw", picked} },
 		},
 		{
@@ -448,8 +526,13 @@ func uiCommands(s uiState) []uiAction {
 			Args: func([]uiField, string) []string { return []string{"renew"} },
 		},
 		{
+			Key: "cosign", Label: "Add my signature",
+			Hint: "sign the newest targets version another signer published, after comparing it",
+			Args: func([]uiField, string) []string { return []string{"cosign"} },
+		},
+		{
 			Key: "deploy", Label: "Transfer to the update host",
-			Hint: "check every file against the signed metadata, then transfer with scripts/deploy.sh",
+			Hint: "check every file against the signed metadata, then transfer it",
 			Fields: func(uiState) []uiField {
 				return []uiField{
 					{Label: "Metadata only", Toggle: true, Hint: "transfer metadata/ alone, as after renewing"},
@@ -469,7 +552,7 @@ func uiCommands(s uiState) []uiAction {
 		},
 		{
 			Key: "list", Label: "Published files",
-			Hint: "every path in the signed targets metadata",
+			Hint: "what the update host offers to Joomla sites: archives, updates.xml and changelog.xml",
 			Pick: func(s uiState) []string { return s.paths }, Show: true,
 		},
 	}
@@ -718,17 +801,43 @@ func (m uiModel) rows() int {
 func (m uiModel) View() tea.View {
 	st := m.styles
 	var b strings.Builder
-	b.WriteString(st.title.Render("tufpub") + st.dim.Render("  "+Version+"  ·  signed updates for Joomla extensions") + "\n\n")
+	b.WriteString(st.title.Render("tufpub") + st.dim.Render("  "+Version+"  ·  signed updates for Joomla extensions") + "\n")
+	if !(m.screen == uiMenu && m.compact()) {
+		b.WriteString("\n")
+	}
 
 	switch m.screen {
 	case uiMenu:
 		b.WriteString(m.viewState())
+		for _, line := range m.state.todo(time.Now()) {
+			b.WriteString(st.warn.Render("! "+line) + "\n")
+		}
 		b.WriteString("\n")
+		group, step := "", 0
+		roomy := m.height == 0 || m.height >= 34 // blank lines between the groups only where they fit
 		for i, a := range uiActions(m.state) {
+			// the heading stands in front of the first entry of its group
+			column := strings.Repeat(" ", uiColumn)
+			if a.Group != group {
+				if group != "" && roomy {
+					b.WriteString("\n")
+				}
+				group, step = a.Group, 0
+				column = st.title.Render(fmt.Sprintf("%-*s", uiColumn, group))
+			}
+			// the steps of a release are numbered: that is their order
+			number := "   "
+			if step++; group == groupRelease {
+				number = fmt.Sprintf("%d  ", step)
+			}
 			if i == m.cursor {
-				b.WriteString(st.selected.Render("› "+a.Label) + st.dim.Render("  "+a.Hint) + "\n")
+				hint := []rune("  " + a.Hint)
+				if room := m.width - 4 - uiColumn - len([]rune("› "+number+a.Label)); m.width > 0 && len(hint) > room {
+					hint = append(hint[:max(room-1, 0)], '…') // one line, whatever the width
+				}
+				b.WriteString(column + st.selected.Render("› "+number+a.Label) + st.dim.Render(string(hint)) + "\n")
 			} else {
-				b.WriteString("  " + a.Label + "\n")
+				b.WriteString(column + "  " + st.dim.Render(number) + a.Label + "\n")
 			}
 		}
 		b.WriteString("\n" + m.viewFlash())
@@ -847,39 +956,59 @@ func (m uiModel) viewFlash() string {
 }
 
 // viewState is the panel above the menu: where we are and what expires when.
+// compact reports a terminal too short for the whole menu: settings that are
+// fine are then left out of the panel, and so are the blank lines.
+// uiColumn is the width of the column with the headings.
+const uiColumn = 13
+
+func (m uiModel) compact() bool {
+	return m.height > 0 && m.height < 32
+}
+
 func (m uiModel) viewState() string {
 	st, s := m.styles, m.state
 	var b strings.Builder
-	line := func(label, value string) {
-		b.WriteString(st.dim.Render(fmt.Sprintf("%-11s", label)) + value + "\n")
+	// grouped like the menu: the heading stands in front of the first line of its group
+	group := ""
+	line := func(heading, label, value string) {
+		if m.compact() && label != "Directory" && !strings.Contains(value, "not set") {
+			return // what is fine is not shown where room is short
+		}
+		column := strings.Repeat(" ", uiColumn)
+		if heading != group {
+			group, column = heading, st.title.Render(fmt.Sprintf("%-*s", uiColumn, heading))
+		}
+		b.WriteString(column + st.dim.Render(fmt.Sprintf("%-11s", label)) + value + "\n")
 	}
-	line("Repository", m.repo.Dir)
+	line("Update host", "Directory", m.repo.Dir)
 	if s.config.BaseURL != "" {
-		line("Published", s.config.BaseURL)
+		line("Update host", "Address", s.config.BaseURL)
 	}
-	line("Keys", m.set.keysLabel())
+	switch {
+	case m.set.KeepassDeploy != "" && m.set.KeepassDB != "":
+		line("Update host", "Transfer", "KeePassXC entry "+m.set.KeepassDeploy)
+	case fileExists(filepath.Join(m.repo.Dir, ".deploy.env")) || os.Getenv("DEPLOY_TARGET") != "":
+		line("Update host", "Transfer", ".deploy.env or the environment")
+	}
+	line("Signing", "Keys", m.set.keysLabel())
 	server := s.config.Server
 	if server == "" {
 		server = m.styles.warn.Render("not set (e sets it)")
 	}
-	line("Forgejo", server)
+	line("Forgejo", "Server", server)
 	switch {
 	case m.token != "":
-		line("API token", "typed in for this session")
+		line("Forgejo", "API token", "typed in for this session")
 	case os.Getenv("FORGEJO_TOKEN") != "":
-		line("API token", "$FORGEJO_TOKEN")
+		line("Forgejo", "API token", "$FORGEJO_TOKEN")
 	case m.set.KeepassToken != "" && m.set.KeepassDB != "":
-		line("API token", "KeePassXC entry "+m.set.KeepassToken)
+		line("Forgejo", "API token", "KeePassXC entry "+m.set.KeepassToken)
 	default:
-		line("API token", m.styles.warn.Render("not set (s sets it; publishing a release needs it)"))
+		line("Forgejo", "API token", m.styles.warn.Render("not set (s sets it; publishing a release needs it)"))
 	}
-	switch {
-	case m.set.KeepassDeploy != "" && m.set.KeepassDB != "":
-		line("Transfer", "KeePassXC entry "+m.set.KeepassDeploy)
-	case fileExists(filepath.Join(m.repo.Dir, ".deploy.env")) || os.Getenv("DEPLOY_TARGET") != "":
-		line("Transfer", ".deploy.env or the environment")
+	if !m.compact() {
+		b.WriteString("\n")
 	}
-	b.WriteString("\n")
 
 	switch {
 	case s.err != nil:
@@ -893,12 +1022,20 @@ func (m uiModel) viewState() string {
 		b.WriteString(st.bad.Render("The newest root version lacks signatures (tufpub status shows which).") + "\n")
 	}
 	now := time.Now()
-	for _, r := range s.roles {
+	for i, r := range s.roles {
+		column := strings.Repeat(" ", uiColumn)
+		if i == 0 {
+			column = st.title.Render(fmt.Sprintf("%-*s", uiColumn, "Metadata"))
+		}
+		b.WriteString(column)
 		note, level := expiryNote(r, s.config.ExpiryDays[r.Role], now)
 		style := []lipgloss.Style{st.ok, st.warn, st.bad}[level]
 		extra := ""
 		if r.Role == tuf.Targets {
-			extra = st.dim.Render(fmt.Sprintf("  %d files in %d extension directories", r.Targets, len(s.extensions())))
+			extra = st.dim.Render("  " + count(r.Targets, "file") + ", " + count(len(s.extensions()), "extension"))
+			if len(s.signers.Trusted) > 1 {
+				extra += st.dim.Render(fmt.Sprintf(", %d of %d signatures", len(s.signers.Signed), len(s.signers.Trusted)))
+			}
 		}
 		b.WriteString(fmt.Sprintf("%-10s %s  %s%s\n", r.Role, st.dim.Render(fmt.Sprintf("v%-4d", r.Version)), style.Render(note), extra))
 	}
@@ -939,6 +1076,14 @@ func (u uiSettings) keysLabel() string {
 		return "KeePassXC entry " + u.KeepassEntry
 	}
 	return "not set (s sets them; signing needs them)"
+}
+
+// count is "1 file" or "3 files".
+func count(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", n, what)
 }
 
 func fileExists(file string) bool {

@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -155,7 +156,9 @@ type uiRun struct {
 	text   *termText
 	events chan tea.Msg
 	done   bool
-	scroll int // rows scrolled back
+	key    string // the menu entry that started it
+	dry    bool   // a dry run: nothing was signed
+	scroll int    // rows scrolled back
 	err    error
 }
 
@@ -190,7 +193,7 @@ func (m uiModel) start(args []string) (uiModel, tea.Cmd) {
 			shown[i] = fmt.Sprintf("%q", a)
 		}
 	}
-	run := &uiRun{label: m.action.Label, shown: "tufpub " + strings.Join(shown, " "), text: newTermText(), events: make(chan tea.Msg, 64)}
+	run := &uiRun{key: m.action.Key, dry: slices.Contains(args, "-dry-run"), label: m.action.Label, shown: "tufpub " + strings.Join(shown, " "), text: newTermText(), events: make(chan tea.Msg, 64)}
 	m.run, m.screen, m.flash = run, uiOutput, ""
 
 	self, err := os.Executable()
@@ -254,6 +257,10 @@ func (m uiModel) outputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.flash, m.flashOK = run.label+": failed ("+run.err.Error()+")", false
 			} else {
 				m.flash, m.flashOK = run.label+": done", true
+				if next := nextStep(m.state, run.key); next >= 0 && !run.dry {
+					m.cursor = next
+					m.flash += ". Next: commit and push, or transfer to the update host."
+				}
 			}
 		}
 		return m, nil
