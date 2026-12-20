@@ -262,3 +262,9 @@ be installed. `tufpub version` prints the version the binary was built from.
 go test ./...            # unit tests
 test/phptuf/run.sh       # end to end: releases, root rotation, pruning; verified with php-tuf (needs Docker)
 ```
+
+## License
+
+tufpub is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License
+as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version
+(`GPL-3.0-or-later`). It comes without any warranty. See [LICENSE](LICENSE).
