@@ -96,7 +96,8 @@ everything after it. Pasted text is inserted at the cursor.
 
 **Settings of the repository.** "Settings of this repository" (`e`) edits the update address (`base_url`) and
 the Forgejo server (`server`) in `tufpub.json`. Everything else in that file stays as it is. The file belongs to
-the repository: commit it.
+the repository: commit it. In a directory that holds no repository yet, the menu asks before it creates
+the file, so that none is left behind where the menu was started by mistake.
 
 **Several repositories, and their settings.** "Repository and keys" (`s`) lists the repositories opened before,
 the last one first: `Enter` on one of them opens it with the settings remembered for it. Two more lines lead to a
@@ -556,22 +557,25 @@ tufpub root -add-targets signer-targets.pub -add-snapshot signer-snapshot.pub -a
 `join` creates no root key: a further signer can publish and sign along, but cannot add or remove signers.
 To give somebody a root key as well, see "Replacing root keys".
 
-**Removing a signer.** There are two kinds of option, and they differ:
+**Removing a signer.** `tufpub signers` lists the key IDs every role trusts, and which of them signed the
+newest targets version. A holder of a root key removes the keys of the signer who leaves, by their public key
+file or by the beginning of the key ID, and commits the new root version:
+
+```bash
+tufpub signers
+tufpub root -remove-targets 2f3ac921 -remove-snapshot 9492b0b8 -remove-timestamp ebb34c4d
+```
+
+It shows the full key IDs and asks before it changes anything. From this root version on the removed keys are
+no longer trusted, and their signatures no longer count. A role always keeps at least one key.
+
+The three kinds of option side by side, here for targets; `snapshot` and `timestamp` have the same:
 
 | Option | Effect |
 |---|---|
 | `-add-targets <file>` | the role keeps its keys and gets this one in addition |
+| `-remove-targets <file or key ID>` | the role loses this key and keeps the others |
 | `-targets <file>` | the role gets exactly the keys named, every other key is dropped |
-
-The same holds for `-add-snapshot` / `-snapshot` and `-add-timestamp` / `-timestamp`. To remove a signer, name the
-public keys of everybody who stays, once per role:
-
-```bash
-tufpub root -targets me/targets.pub -snapshot me/snapshot.pub -timestamp me/timestamp.pub
-```
-
-A key that is not named is no longer trusted from this root version on. Keep the `.pub` files of all signers
-for that; the key of the scheduled timestamp refresh is the `timestamp.pub` of the first signer.
 
 **Publishing** is the same for everybody: `tufpub publish` signs with the signer's own keys.
 

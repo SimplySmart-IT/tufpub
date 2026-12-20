@@ -69,4 +69,30 @@ func TestSeveralTargetsSigners(t *testing.T) {
 	if _, err := r.WriteTimestamp(ks[Timestamp], 7); err != nil {
 		t.Fatal(err)
 	}
+
+	// a signer leaves: that key alone is dropped
+	ids, err := r.RoleKeys(Targets)
+	if err != nil || len(ids) != 2 {
+		t.Fatalf("keys of targets: %q, %v", ids, err)
+	}
+	_, secondID, _ := LegacyKey(secondPub)
+	if _, err := r.RotateRoot(RootChange{Remove: map[string][]string{Targets: {"0000"}}, Days: 365}, []ed25519.PrivateKey{ks[Root]}); err == nil {
+		t.Error("an unknown key ID must be refused")
+	}
+	if _, err := r.RotateRoot(RootChange{Remove: map[string][]string{Targets: ids}, Days: 365}, []ed25519.PrivateKey{ks[Root]}); err == nil {
+		t.Error("a role must keep one key")
+	}
+	if _, err := r.RotateRoot(RootChange{Remove: map[string][]string{Targets: {secondID}}, Days: 365}, []ed25519.PrivateKey{ks[Root]}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.authorize(Targets, second); err == nil {
+		t.Error("the removed key must no longer be trusted")
+	}
+	if err := r.authorize(Targets, ks[Targets]); err != nil {
+		t.Error("the other key stays:", err)
+	}
+	// a signature of the removed key no longer counts
+	if who, err := r.TargetsSigners(); err != nil || len(who.Signed) != 1 || len(who.Trusted) != 1 {
+		t.Errorf("after the removal: %+v, %v", who, err)
+	}
 }

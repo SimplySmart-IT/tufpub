@@ -44,6 +44,7 @@ Usage: tufpub                    menu on the terminal (same as "tufpub ui")
   root-sign           add one more signature to the newest root version
   join                create the keys of one more signer; a root key holder then adds them with root -add-...
   cosign              add your signature to the newest targets version another signer published
+  signers             list the key IDs the newest root trusts for every role
   targets             add or remove targets and sign the next targets version
   fetch               download a published release (ZIP, changelog.xml, package.json) from Forgejo
   release             check an extension archive, show what would be published, and sign it
@@ -254,6 +255,31 @@ func finish(r tuf.Repo) {
 	fail(err)
 	fmt.Printf("wrote metadata/timestamp.json, version %d\n", v)
 	fmt.Println("all roles are signed; commit and push, or deploy")
+}
+
+// roleKeyID finds the key of role that which names: a public key file, or
+// the beginning of a key ID.
+func roleKeyID(r tuf.Repo, role, which string) string {
+	ids, err := r.RoleKeys(role)
+	fail(err)
+	if _, err := os.Stat(which); err == nil {
+		pub, err := tuf.ReadPublicKey(which)
+		fail(err)
+		_, id, err := tuf.LegacyKey(pub)
+		fail(err)
+		return id
+	}
+	var found []string
+	for _, id := range ids {
+		if len(which) >= 6 && strings.HasPrefix(id, strings.ToLower(which)) {
+			found = append(found, id)
+		}
+	}
+	if len(found) != 1 {
+		fail(fmt.Errorf("%q is neither a public key file nor the beginning (6 characters or more) of one key ID of role %s; its keys are:\n  %s",
+			which, role, strings.Join(ids, "\n  ")))
+	}
+	return found[0]
 }
 
 // shortIDs shows key IDs the way status and keygen print them, shortened.
@@ -1001,7 +1027,12 @@ Back up the directory and the passphrase in different places.
 			adds[role] = new(list)
 			fs.Var(adds[role], "add-"+role, "public key file; added to the keys of the "+role+" role, e.g. of one more signer (repeatable)")
 		}
-		addYes := fs.Bool("yes", false, "do not ask whether the key IDs of added keys were compared")
+		removes := map[string]*list{}
+		for _, role := range []string{tuf.Targets, tuf.Snapshot, tuf.Timestamp} {
+			removes[role] = new(list)
+			fs.Var(removes[role], "remove-"+role, "public key file or key ID (the first characters are enough); removed from the keys of the "+role+" role, e.g. of a signer who left (repeatable)")
+		}
+		addYes := fs.Bool("yes", false, "do not ask before keys are added or removed")
 		fs.Var(&signers, "sign", "private root key file (repeatable); old and new root keys must sign")
 		threshold := fs.Int("root-threshold", 0, "new number of root signatures required (0 keeps it)")
 		days := fs.Int("days", 0, "lifetime in days")
@@ -1017,8 +1048,19 @@ Back up the directory and the passphrase in different places.
 				}
 			}
 		}
+		change.Remove = map[string][]string{}
+		for _, role := range []string{tuf.Targets, tuf.Snapshot, tuf.Timestamp} {
+			for _, which := range *removes[role] {
+				id := roleKeyID(tuf.Repo{Dir: *dir}, role, which)
+				change.Remove[role] = append(change.Remove[role], id)
+				fmt.Printf("removing %-9s key ID %s\n", role, id)
+			}
+		}
 		// the IDs are what the new signer saw when the keys were created
 		if len(change.Add) > 0 && !*addYes && confirm("Compare these key IDs with the signer. Type yes if they match: ", false) != "yes" {
+			fail(fmt.Errorf("nothing was changed"))
+		}
+		if len(change.Remove) > 0 && !*addYes && confirm("Sites stop trusting the removed keys with this root version. Type yes to remove them: ", false) != "yes" {
 			fail(fmt.Errorf("nothing was changed"))
 		}
 		if len(signers) == 0 {
@@ -1040,6 +1082,27 @@ Back up the directory and the passphrase in different places.
 		st, err := r.RotateRoot(change, privs)
 		fail(err)
 		printRoot(st)
+
+	case "signers":
+		fail(fs.Parse(args))
+		r := tuf.Repo{Dir: *dir}
+		who, err := r.TargetsSigners()
+		fail(err)
+		signed := map[string]bool{}
+		for _, id := range who.Signed {
+			signed[id] = true
+		}
+		for _, role := range tuf.Roles {
+			ids, err := r.RoleKeys(role)
+			fail(err)
+			for _, id := range ids {
+				note := ""
+				if role == tuf.Targets && who.Version > 0 && signed[id] {
+					note = fmt.Sprintf("  signed targets version %d", who.Version)
+				}
+				fmt.Printf("%-9s %s%s\n", role, id, note)
+			}
+		}
 
 	case "cosign":
 		key := fs.String("key", "", "private targets key file, or - for standard input")

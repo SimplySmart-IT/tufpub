@@ -80,6 +80,7 @@ func (r Repo) RootStatus() (RootStatus, error) {
 type RootChange struct {
 	Keys          map[string][]ed25519.PublicKey
 	Add           map[string][]ed25519.PublicKey // keys added to those a role has, e.g. of a further signer
+	Remove        map[string][]string            // IDs of keys a role loses, e.g. of a signer who left
 	RootThreshold int                            // 0 keeps the current threshold
 	Days          int
 }
@@ -133,6 +134,23 @@ func (r Repo) RotateRoot(c RootChange, signers []ed25519.PrivateKey) (RootStatus
 				return RootStatus{}, err
 			}
 			if err := root.Signed.AddKey(key, role); err != nil {
+				return RootStatus{}, err
+			}
+		}
+	}
+	for _, role := range Roles {
+		for _, id := range c.Remove[role] {
+			known := false
+			for _, have := range root.Signed.Roles[role].KeyIDs {
+				known = known || have == id
+			}
+			if !known {
+				return RootStatus{}, fmt.Errorf("key %s is not a key of role %s", id[:min(12, len(id))], role)
+			}
+			if len(root.Signed.Roles[role].KeyIDs) == 1 {
+				return RootStatus{}, fmt.Errorf("role %s would be left without keys", role)
+			}
+			if err := root.Signed.RevokeKey(id, role); err != nil {
 				return RootStatus{}, err
 			}
 		}
@@ -195,4 +213,13 @@ func (r Repo) SignRoot(priv ed25519.PrivateKey) (RootStatus, error) {
 		return RootStatus{}, err
 	}
 	return r.RootStatus()
+}
+
+// RoleKeys returns the IDs of the keys the newest root trusts for role.
+func (r Repo) RoleKeys(role string) ([]string, error) {
+	root, err := r.LoadRoot()
+	if err != nil {
+		return nil, err
+	}
+	return append([]string(nil), root.Signed.Roles[role].KeyIDs...), nil
 }

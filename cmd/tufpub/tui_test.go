@@ -313,3 +313,20 @@ func TestMenuGroups(t *testing.T) {
 		t.Errorf("nothing to do: %q", got)
 	}
 }
+
+func TestConfigAsksOutsideARepository(t *testing.T) {
+	dir := t.TempDir()
+	m := uiModel{repo: tuf.Repo{Dir: dir}}
+	fields := []uiField{{Value: "https://updates.example.org"}, {Value: ""}}
+	if err := uiConfig.Apply(&m, fields); err == nil || fileExists(filepath.Join(dir, "tufpub.json")) {
+		t.Fatalf("the first Enter must ask and write nothing: %v", err)
+	}
+	if err := uiConfig.Apply(&m, fields); err != nil || !fileExists(filepath.Join(dir, "tufpub.json")) {
+		t.Fatalf("the second Enter writes the file: %v", err)
+	}
+	// once the file is there, changes are saved without a question
+	fields[0].Value = "https://other.example.org"
+	if err := uiConfig.Apply(&m, fields); err != nil {
+		t.Fatal(err)
+	}
+}

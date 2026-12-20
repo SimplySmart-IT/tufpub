@@ -348,6 +348,13 @@ var uiConfig = uiAction{
 				return fmt.Errorf("%s must start with https://", field.Label)
 			}
 		}
+		// a directory that is no repository yet: ask once, so that the file is not
+		// left behind where the menu was merely started in the wrong place
+		if !m.state.initialised && !fileExists(filepath.Join(m.repo.Dir, "tufpub.json")) && m.asked != "config" {
+			m.asked = "config"
+			return fmt.Errorf("%s holds no repository yet (no metadata/). Enter again creates tufpub.json here; Esc cancels", m.repo.Dir)
+		}
+		m.asked = ""
 		if err := m.repo.SetConfigStrings(map[string]string{"base_url": strings.TrimRight(f[0].Value, "/"), "server": strings.TrimRight(f[1].Value, "/")}); err != nil {
 			return err
 		}
@@ -572,6 +579,7 @@ type uiModel struct {
 	known      []uiSettings
 	run        *uiRun // the command in the output pane
 	token      string // Forgejo API token typed in the dialog: for this session, never stored
+	asked      string // a question asked in a form that the next Enter answers with yes
 	styles     uiStyles
 	state      uiState
 	screen     int
@@ -699,6 +707,9 @@ func (m uiModel) menuKey(key string) (tea.Model, tea.Cmd) {
 
 func (m uiModel) formKey(key, text string) (tea.Model, tea.Cmd) {
 	f := &m.fields[m.focus]
+	if key != "enter" {
+		m.asked = "" // anything but a second Enter withdraws the yes
+	}
 	if key != "tab" {
 		m.candidates = nil
 	}
