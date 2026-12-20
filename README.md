@@ -17,6 +17,7 @@ on other systems are very welcome.
 
 | Command | Purpose |
 |---|---|
+| `ui`, or no command | menu on the terminal: state of the repository and the commands below; see [The menu](#the-menu) |
 | `setup` | new repository in one step: all keys and the root metadata |
 | `publish` | release in one step: fetch, check, confirm, sign targets, snapshot and timestamp |
 | `keygen <name>` | create an ed25519 key pair (`<name>.key`, `<name>.pub`); the private key is encrypted with a passphrase |
@@ -26,12 +27,49 @@ on other systems are very welcome.
 | `root-sign` | add one more signature to the newest root, for root keys held by different people |
 | `fetch`, `release`, `withdraw`, `changelog` | publish an extension release, take one back, correct the changelog; see below |
 | `targets` | add or remove targets and sign the next targets version; applies the retention mode |
+| `renew` | sign snapshot and timestamp again in one step |
 | `snapshot` | sign the next snapshot version |
 | `timestamp` | sign `timestamp.json`; also the daily refresh |
 | `list` | list the target paths |
 | `status` | version and expiry of every role; exits 1 if root is incomplete, a role is missing or expired |
 
 Private keys are read from a file, or from standard input with `-key -`.
+
+### The menu
+
+`tufpub` without a command opens a menu for the repository in the current directory (`tufpub ui -repo <dir>` for
+another one):
+
+```
+tufpub  ·  signed updates for Joomla extensions
+
+Repository /home/me/updates.example.org
+Published  https://updates.example.org
+Keys       KeePassXC entry tufpub/updates.example.org
+
+root       v1     364 days left
+targets    v7     171 days left  12 files in 2 extension directories
+snapshot   v7     171 days left
+timestamp  v212   6 days left
+
+› Publish a release  download a published release, check it, confirm, sign
+  Correct a changelog
+  Withdraw an archive
+  Renew snapshot and timestamp
+  Published files
+```
+
+The panel shows when each role expires: yellow in the last fifth of its lifetime, red once expired. In a directory
+without metadata the menu offers `setup` instead.
+
+The menu signs nothing itself. It asks for the values a command needs (repository and tag of a release, the
+archive to withdraw, ...), then hands the terminal to that command and prints the command line it runs. Passphrase
+prompts, the summary of a release and the confirmation by typing the version are therefore the same as on the
+command line. Withdrawing asks once more in the menu, because `withdraw` itself does not.
+
+Where the keys come from is taken from `-keys`, `-keepass-db` and `-keepass-entry` or their environment
+variables, as for every command. Keys: `↑`/`↓` choose, `Enter` run, `Esc` back, `r` reload, `T` switch between
+the two color themes (`TUFPUB_THEME=purple` or `classic` sets the one to start with), `q` quit.
 
 ### Private keys
 

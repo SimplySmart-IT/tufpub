@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/term"
+
 	"tufpub/internal/forgejo"
 	"tufpub/internal/joomla"
 	"tufpub/internal/keepass"
@@ -29,8 +31,10 @@ var Version = "dev"
 
 const usage = `tufpub - TUF metadata for Joomla extension updates (proof of concept)
 
-Usage: tufpub <command> [options]
+Usage: tufpub                    menu on the terminal (same as "tufpub ui")
+       tufpub <command> [options]
 
+  ui                  menu: state of the repository, and the commands below with their values asked for
   setup               new repository in one step: create all keys in -keys and the root metadata
   publish             release in one step: fetch, check, confirm, sign targets, snapshot and timestamp
   keygen     <name>   write <name>.key (private, encrypted with a passphrase) and <name>.pub (public)
@@ -43,6 +47,7 @@ Usage: tufpub <command> [options]
   release             check an extension archive, show what would be published, and sign it
   withdraw   <path>   take a published archive back
   changelog           replace the published changelog.xml of an extension by an edited one
+  renew               sign snapshot and timestamp again in one step
   snapshot            sign the next snapshot version
   timestamp           sign timestamp.json (also used for the daily refresh)
   list                list the paths in the newest targets metadata
@@ -396,8 +401,13 @@ func printRoot(st tuf.RootStatus) {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprint(os.Stderr, usage)
-		os.Exit(2)
+		// without a command: the menu, if there is a terminal to show it on
+		if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
+			fmt.Fprint(os.Stderr, usage)
+			os.Exit(2)
+		}
+		run("ui", nil)
+		return
 	}
 	run(os.Args[1], os.Args[2:])
 }
@@ -951,6 +961,27 @@ Back up the directory and the passphrase in different places.
 		if !ok {
 			os.Exit(1)
 		}
+
+	case "ui":
+		fail(fs.Parse(args))
+		if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
+			fail(fmt.Errorf("the menu needs a terminal; use a command instead (tufpub -h)"))
+		}
+		fail(runUI(*dir))
+
+	case "renew":
+		fail(fs.Parse(args))
+		r := tuf.Repo{Dir: *dir}
+		snapshot, timestamp := keyFor(tuf.Snapshot, ""), keyFor(tuf.Timestamp, "")
+		if !haveKey(snapshot) || !haveKey(timestamp) {
+			fail(fmt.Errorf("renew needs the snapshot and the timestamp key: give -keys or a KeePassXC entry, or run tufpub snapshot and tufpub timestamp with -key"))
+		}
+		v, err := r.WriteSnapshot(privKey(snapshot), lifetime(r, tuf.Snapshot, 0))
+		fail(err)
+		fmt.Printf("wrote metadata/%d.snapshot.json\n", v)
+		v, err = r.WriteTimestamp(privKey(timestamp), lifetime(r, tuf.Timestamp, 0))
+		fail(err)
+		fmt.Printf("wrote metadata/timestamp.json, version %d\n", v)
 
 	case "snapshot":
 		key := fs.String("key", "", "private snapshot key file, or - for standard input")
