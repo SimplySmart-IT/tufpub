@@ -1,11 +1,13 @@
 package tuf
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -129,4 +131,85 @@ func (r Repo) Status() ([]RoleStatus, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// SetConfigStrings sets string values in <Dir>/tufpub.json and leaves
+// everything else in the file as it is, in its order and layout. An empty
+// value removes the key. The file is created if it is missing. The result is
+// checked with LoadConfig; if it is not valid, the file is left unchanged.
+func (r Repo) SetConfigStrings(values map[string]string) error {
+	file := filepath.Join(r.Dir, "tufpub.json")
+	old, err := os.ReadFile(file)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	type member struct {
+		key string
+		raw json.RawMessage
+	}
+	var members []member
+	if len(bytes.TrimSpace(old)) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(old))
+		if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+			return errors.New("tufpub.json is not a JSON object")
+		}
+		for dec.More() {
+			t, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			var raw json.RawMessage
+			if err := dec.Decode(&raw); err != nil {
+				return err
+			}
+			members = append(members, member{t.(string), raw})
+		}
+	}
+	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		raw, _ := json.Marshal(values[k])
+		at := -1
+		for i, m := range members {
+			if m.key == k {
+				at = i
+			}
+		}
+		switch {
+		case values[k] == "" && at >= 0:
+			members = append(members[:at], members[at+1:]...)
+		case values[k] == "":
+		case at >= 0:
+			members[at].raw = raw
+		default:
+			members = append(members, member{k, raw})
+		}
+	}
+	var b bytes.Buffer
+	b.WriteString("{\n")
+	for i, m := range members {
+		key, _ := json.Marshal(m.key)
+		b.WriteString("  " + string(key) + ": " + string(m.raw))
+		if i < len(members)-1 {
+			b.WriteString(",")
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("}\n")
+	if err := os.WriteFile(file, b.Bytes(), 0o644); err != nil {
+		return err
+	}
+	if _, err := r.LoadConfig(); err != nil {
+		// put back what was there
+		if old == nil {
+			_ = os.Remove(file)
+		} else {
+			_ = os.WriteFile(file, old, 0o644)
+		}
+		return err
+	}
+	return nil
 }

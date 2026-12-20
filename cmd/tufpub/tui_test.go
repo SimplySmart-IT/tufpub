@@ -90,3 +90,61 @@ func TestCompletePath(t *testing.T) {
 		}
 	}
 }
+
+func TestTermText(t *testing.T) {
+	x := newTermText()
+	x.Write([]byte("wrote a\r\nMaster password: "))
+	x.Write([]byte("abc\b \bX\r\n\x1b[31mred\x1b[0m\r\nprogress 1\rprogress 2\r\n"))
+	x.Write([]byte("split \xc3")) // a character cut in two chunks
+	x.Write([]byte("\xa4 end"))
+	got := x.Tail(10, 0, false, 0)
+	want := []string{"wrote a", "Master password: abX", "red", "progress 2", "split ä end"}
+	if len(got) != len(want) {
+		t.Fatalf("got %q", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("line %d: %q, want %q", i, got[i], want[i])
+		}
+	}
+	// wrapped at the width, cursor at the end, and scrolled back by one row
+	if tail := x.Tail(2, 8, true, 0); len(tail) != 2 || tail[0] != "split ä" || tail[1] != "end▏" {
+		t.Errorf("tail with cursor and width: %q", tail)
+	}
+	if tail := x.Tail(2, 8, false, 1); len(tail) != 2 || tail[0] != "2" || tail[1] != "split ä" {
+		t.Errorf("scrolled back: %q", tail)
+	}
+	if tail := x.Tail(3, 8, false, 99); tail[0] != "wrote a" {
+		t.Errorf("scrolled past the start: %q", tail)
+	}
+}
+
+func TestEditText(t *testing.T) {
+	v, back := "owner/repo", 0
+	step := func(key, text string) { v, back, _ = editText(v, back, key, text) }
+	for i := 0; i < 4; i++ {
+		step("left", "")
+	}
+	step("", "my") // insert before "repo"
+	if v != "owner/myrepo" || back != 4 {
+		t.Fatalf("insert: %q, %d right of the cursor", v, back)
+	}
+	step("backspace", "")
+	step("delete", "")
+	if v != "owner/mepo" || back != 3 {
+		t.Fatalf("backspace and delete: %q, %d", v, back)
+	}
+	step("home", "")
+	step("", "x")
+	step("end", "")
+	step("ctrl+w", "")
+	if v != "xowner/" || back != 0 {
+		t.Fatalf("home, end, word: %q, %d", v, back)
+	}
+	step("left", "")
+	step("ctrl+k", "")
+	step("space", "")
+	if v != "xowner " {
+		t.Fatalf("kill to the end, space: %q", v)
+	}
+}

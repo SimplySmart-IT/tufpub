@@ -8,14 +8,12 @@ package main
 // confirmations are exactly those of the command line.
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"image/color"
 	"io"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
@@ -24,6 +22,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/creack/pty"
 
 	"tufpub/internal/tuf"
 )
@@ -151,6 +150,7 @@ type uiField struct {
 	Optional           bool
 	Section            string // heading shown above the field: starts a group
 	Secret             bool   // shown as dots
+	Back               int    // characters right of the cursor
 	Path               int    // Tab completes a path as a shell does: pathAny, or pathDir for directories only
 }
 
@@ -224,7 +224,35 @@ type uiAction struct {
 }
 
 func uiActions(s uiState) []uiAction {
-	return append(uiCommands(s), uiSwitch)
+	return append(uiCommands(s), uiConfig, uiSwitch)
+}
+
+// uiConfig edits the settings of the open repository that live in its
+// tufpub.json and are therefore shared with everybody who works on it.
+var uiConfig = uiAction{
+	Key: "config", Label: "Settings of this repository",
+	Hint: "update address and Forgejo server, stored in tufpub.json",
+	Fields: func(s uiState) []uiField {
+		return []uiField{
+			{Section: "Stored in tufpub.json of the repository", Label: "Update address", Value: s.config.BaseURL,
+				Hint: "where sites fetch updates, e.g. https://updates.example.org"},
+			{Label: "Forgejo server", Value: s.config.Server, Optional: true,
+				Hint: "where releases are downloaded from, e.g. https://git.example.org"},
+		}
+	},
+	Apply: func(m *uiModel, f []uiField) error {
+		for _, field := range f {
+			if field.Value != "" && !strings.HasPrefix(field.Value, "https://") {
+				return fmt.Errorf("%s must start with https://", field.Label)
+			}
+		}
+		if err := m.repo.SetConfigStrings(map[string]string{"base_url": strings.TrimRight(f[0].Value, "/"), "server": strings.TrimRight(f[1].Value, "/")}); err != nil {
+			return err
+		}
+		m.state = loadState(m.repo)
+		m.flash, m.flashOK = "Saved to tufpub.json; commit the file with the next change.", true
+		return nil
+	},
 }
 
 // uiSwitch opens another repository in the menu, with its own key settings.
@@ -348,12 +376,14 @@ const (
 	uiForm
 	uiPick
 	uiConfirm
+	uiOutput
 )
 
 type uiModel struct {
 	repo       tuf.Repo
 	set        uiSettings // the repository and where its keys come from
 	known      []uiSettings
+	run        *uiRun // the command in the output pane
 	token      string // Forgejo API token typed in the dialog: for this session, never stored
 	styles     uiStyles
 	state      uiState
@@ -372,82 +402,38 @@ type uiModel struct {
 	height     int
 }
 
-type uiDoneMsg struct {
-	label string
-	err   error
-}
-
 func (m uiModel) Init() tea.Cmd { return nil }
-
-// uiCommand runs one tufpub command with the terminal handed over, then waits
-// for Enter: the output would be gone as soon as the menu draws again.
-type uiCommand struct {
-	args []string
-	env  []string // added to the environment, never shown
-	in   io.Reader
-	out  io.Writer
-	errw io.Writer
-}
-
-func (c *uiCommand) SetStdin(r io.Reader)  { c.in = r }
-func (c *uiCommand) SetStdout(w io.Writer) { c.out = w }
-func (c *uiCommand) SetStderr(w io.Writer) { c.errw = w }
-
-func (c *uiCommand) Run() error {
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	shown := make([]string, len(c.args))
-	for i, a := range c.args {
-		if shown[i] = a; a == "" || strings.ContainsAny(a, " \t'\"") {
-			shown[i] = fmt.Sprintf("%q", a)
-		}
-	}
-	fmt.Fprintf(c.out, "\n$ tufpub %s\n\n", strings.Join(shown, " "))
-	cmd := exec.Command(self, c.args...)
-	cmd.Env = append(os.Environ(), c.env...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.out, c.errw
-	err = cmd.Run()
-	if err != nil {
-		fmt.Fprintf(c.out, "\nThe command failed (%v). Nothing else was done.\n", err)
-	}
-	fmt.Fprint(c.out, "\nPress Enter to go back to the menu ")
-	_, _ = bufio.NewReader(c.in).ReadString('\n')
-	return err
-}
-
-func (m uiModel) start(args []string) (uiModel, tea.Cmd) {
-	label := m.action.Label
-	full := append([]string{args[0]}, m.set.options()...)
-	full = append(full, args[1:]...)
-	m.screen, m.flash = uiMenu, ""
-	var env []string
-	if m.token != "" {
-		// through the environment, so that it shows up in no command line or process list
-		env = []string{"FORGEJO_TOKEN=" + m.token}
-	}
-	return m, tea.Exec(&uiCommand{args: full, env: env}, func(err error) tea.Msg { return uiDoneMsg{label: label, err: err} })
-}
 
 func (m uiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-	case uiDoneMsg:
-		m.state = loadState(m.repo)
-		m.cursor = min(m.cursor, len(uiActions(m.state))-1)
-		if msg.err != nil {
-			m.flash, m.flashOK = msg.label+": failed ("+msg.err.Error()+")", false
-		} else {
-			m.flash, m.flashOK = msg.label+": done", true
+		if m.run != nil && !m.run.done {
+			rows, cols := m.paneSize()
+			_ = pty.Setsize(m.run.tty, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)})
+		}
+	case uiOutMsg:
+		if m.run != nil {
+			m.run.text.Write(msg)
+			return m, m.run.next()
+		}
+	case uiExitMsg:
+		if m.run != nil {
+			m.run.done, m.run.err = true, msg.err
 		}
 	case tea.PasteMsg:
-		if m.screen == uiForm && !m.fields[m.focus].Toggle {
-			m.fields[m.focus].Value += strings.TrimSpace(strings.ReplaceAll(msg.Content, "\n", " "))
+		switch {
+		case m.screen == uiOutput && !m.run.done:
+			_, _ = io.WriteString(m.run.tty, msg.Content)
+		case m.screen == uiForm && !m.fields[m.focus].Toggle:
+			f := &m.fields[m.focus]
+			f.Value, f.Back, _ = editText(f.Value, f.Back, "", strings.TrimSpace(strings.ReplaceAll(msg.Content, "\n", " ")))
 		}
 	case tea.KeyPressMsg:
 		key := msg.String()
+		if m.screen == uiOutput {
+			return m.outputKey(msg)
+		}
 		if key == "ctrl+c" {
 			return m, tea.Quit
 		}
@@ -483,6 +469,9 @@ func (m uiModel) menuKey(key string) (tea.Model, tea.Cmd) {
 		m.state, m.flash = loadState(m.repo), ""
 	case "s":
 		m.cursor = len(actions) - 1
+		return m.menuKey("enter")
+	case "e":
+		m.cursor = len(actions) - 2
 		return m.menuKey("enter")
 	case "T":
 		next := "classic"
@@ -554,11 +543,12 @@ func (m uiModel) formKey(key, text string) (tea.Model, tea.Cmd) {
 		cycling := len(f.Suggest) > 0 && (f.Value == "" || (m.suggest >= 0 && f.Value == f.Suggest[m.suggest]))
 		if f.Path > 0 && !cycling {
 			f.Value, m.candidates = completePath(f.Value, f.Path == pathDir)
+			f.Back = 0
 			return m, nil
 		}
 		if cycling {
 			m.suggest = (m.suggest + 1) % len(f.Suggest)
-			f.Value = f.Suggest[m.suggest]
+			f.Value, f.Back = f.Suggest[m.suggest], 0
 			if m.action.Key == "switch" {
 				// a repository opened before brings its key settings along
 				known := m.known[m.suggest]
@@ -587,28 +577,14 @@ func (m uiModel) formKey(key, text string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m.start(m.action.Args(m.fields, ""))
-	case "left", "right":
-		if f.Toggle {
-			f.On = !f.On
-		}
-	case "space":
-		if f.Toggle {
-			f.On = !f.On
-		} else {
-			f.Value += " "
-		}
-	case "backspace":
-		if r := []rune(f.Value); len(r) > 0 && !f.Toggle {
-			f.Value = string(r[:len(r)-1])
-		}
-	case "ctrl+u":
-		if !f.Toggle {
-			f.Value = ""
-		}
 	default:
-		if !f.Toggle && text != "" {
-			f.Value += text
+		if f.Toggle {
+			if key == "left" || key == "right" || key == "space" {
+				f.On = !f.On
+			}
+			return m, nil
 		}
+		f.Value, f.Back, _ = editText(f.Value, f.Back, key, text)
 	}
 	return m, nil
 }
@@ -664,7 +640,9 @@ func (m uiModel) View() tea.View {
 			}
 		}
 		b.WriteString("\n" + m.viewFlash())
-		b.WriteString(st.dim.Render("↑/↓ choose · Enter run · s repository and keys · r reload · T theme · q quit"))
+		b.WriteString(st.dim.Render("↑/↓ choose · Enter run · e settings · s repository and keys · r reload · T theme · q quit"))
+	case uiOutput:
+		b.WriteString(m.viewOutput())
 	default:
 		// everything but the menu is a dialog: a box in the middle of the screen
 		box := st.box.Width(max(40, min(m.width-8, 78))).Render(m.viewDialog())
@@ -721,7 +699,9 @@ func (m uiModel) viewDialog() string {
 				continue
 			}
 			if !f.Toggle {
-				value += "▏"
+				r := []rune(value)
+				at := len(r) - max(0, min(f.Back, len(r)))
+				value = string(r[:at]) + "▏" + string(r[at:])
 			}
 			b.WriteString(st.selected.Render("❯ "+fmt.Sprintf("%-*s", labelWidth, f.Label)) + "  " + st.selected.Render(value) + "\n")
 			b.WriteString("    " + st.dim.Render(f.Hint) + "\n")
@@ -734,7 +714,7 @@ func (m uiModel) viewDialog() string {
 			}
 		}
 		b.WriteString("\n" + m.viewFlash())
-		b.WriteString(st.dim.Render("↑/↓ field · Space switch · Tab complete · Enter confirm · Esc cancel"))
+		b.WriteString(st.dim.Render("↑/↓ field · ←/→ cursor · Tab complete · Enter confirm · Esc cancel"))
 	case uiPick:
 		b.WriteString(st.dim.Render(fmt.Sprintf("%d entries", len(m.list))) + "\n\n")
 		rows := m.rows()
@@ -783,7 +763,7 @@ func (m uiModel) viewState() string {
 	line("Keys", m.set.keysLabel())
 	server := s.config.Server
 	if server == "" {
-		server = m.styles.warn.Render(`not set ("server" in tufpub.json)`)
+		server = m.styles.warn.Render("not set (e sets it)")
 	}
 	line("Forgejo", server)
 	switch {

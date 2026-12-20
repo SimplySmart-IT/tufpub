@@ -57,6 +57,7 @@ timestamp  v212   6 days left
   Withdraw an archive
   Renew snapshot and timestamp
   Published files
+  Settings of this repository
   Repository and keys
 ```
 
@@ -64,14 +65,27 @@ The panel shows when each role expires: yellow in the last fifth of its lifetime
 without metadata the menu offers `setup` instead.
 
 The menu signs nothing itself. It asks for the values a command needs (repository and tag of a release, the
-archive to withdraw, ...), then hands the terminal to that command and prints the command line it runs. Passphrase
-prompts, the summary of a release and the confirmation by typing the version are therefore the same as on the
-command line. Withdrawing asks once more in the menu, because `withdraw` itself does not.
+archive to withdraw, ...) and runs that command in a pane of its own, below the command line it runs. You stay
+in the menu: the output appears there, and what you type goes to the command. Passphrase prompts, the summary of
+a release and the confirmation by typing the version are therefore the same as on the command line, and a
+password stays hidden while you type it. `Ctrl+C` stops the command, not the menu; `PgUp`/`PgDn` scroll through
+longer output; `Enter` returns to the menu when the command has ended. Withdrawing asks once more in the menu,
+because `withdraw` itself does not.
+
+The pane is a pseudo-terminal, so it needs Linux or macOS. It shows plain text: a command that draws its own
+screen would not work in it, and none of the `tufpub` commands does.
 
 Where the keys come from is taken from `-keys`, `-keepass-db` and `-keepass-entry` or their environment
 variables, as for every command.
 
-Forms, lists and questions open as a dialog in the middle of the screen.
+Forms, lists and questions open as a dialog in the middle of the screen. Text fields are edited as in a shell:
+`←`/`→` move the cursor, `Home`/`End` (or `Ctrl+A`/`Ctrl+E`) jump to the start and the end, `Backspace` and
+`Delete` remove one character, `Ctrl+W` the word before the cursor, `Ctrl+U` everything before it and `Ctrl+K`
+everything after it. Pasted text is inserted at the cursor.
+
+**Settings of the repository.** "Settings of this repository" (`e`) edits the update address (`base_url`) and
+the Forgejo server (`server`) in `tufpub.json`. Everything else in that file stays as it is. The file belongs to
+the repository: commit it.
 
 **Several repositories, and their settings.** "Repository and keys" (`s`) opens another directory or changes the
 settings of the current one: the keys directory, the KeePassXC database with the entries for the keys and for the
@@ -85,7 +99,7 @@ every field that takes a path. Also, `tufpub` started in a known directory witho
 settings in the environment uses the remembered ones. Commands started from the menu get the settings of the
 repository shown, not those of the environment the menu was started in.
 
-Keys: `↑`/`↓` choose, `Enter` run, `Esc` back, `s` repository and keys, `r` reload, `T` switch between the two
+Keys: `↑`/`↓` choose, `Enter` run, `Esc` back, `e` settings of the repository, `s` repository and keys, `r` reload, `T` switch between the two
 color themes (`TUFPUB_THEME=purple` or `classic` sets the one to start with), `q` quit. The menu fills the
 terminal.
 

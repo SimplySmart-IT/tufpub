@@ -121,3 +121,42 @@ func TestPassphraseLimits(t *testing.T) {
 		t.Error("7 characters accepted")
 	}
 }
+
+func TestSetConfigStrings(t *testing.T) {
+	dir := t.TempDir()
+	r := Repo{Dir: dir}
+	file := filepath.Join(dir, "tufpub.json")
+	before := "{\n  \"base_url\": \"https://updates.example.org\",\n  \"retention\": \"all\",\n  \"expiry_days\": {\"root\": 365, \"timestamp\": 7}\n}\n"
+	if err := os.WriteFile(file, []byte(before), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetConfigStrings(map[string]string{"server": "https://git.example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(file)
+	want := strings.Replace(before, "7}\n}", "7},\n  \"server\": \"https://git.example.org\"\n}", 1)
+	if string(got) != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	// an invalid value leaves the file as it was
+	if err := r.SetConfigStrings(map[string]string{"server": "http://plain.example.org"}); err == nil {
+		t.Error("a server without https was accepted")
+	}
+	if again, _ := os.ReadFile(file); string(again) != want {
+		t.Errorf("file changed by a refused value:\n%s", again)
+	}
+	// empty removes; a missing file is created
+	if err := r.SetConfigStrings(map[string]string{"server": ""}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = os.ReadFile(file); string(got) != before {
+		t.Errorf("after removing:\n%s", got)
+	}
+	fresh := Repo{Dir: t.TempDir()}
+	if err := fresh.SetConfigStrings(map[string]string{"base_url": "https://u.example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := fresh.LoadConfig(); err != nil || cfg.BaseURL != "https://u.example.org" {
+		t.Errorf("fresh: %+v %v", cfg, err)
+	}
+}
