@@ -5,3 +5,5 @@
 /bin/
 work.*/
 vendor/
+# settings of a metadata repository; lands here when the menu is started in this checkout by mistake
+/tufpub.json
