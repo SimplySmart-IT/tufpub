@@ -1,0 +1,5 @@
+{
+    "description": "Verifies tufpub output with the php-tuf version bundled in Joomla.",
+    "repositories": [{"type": "vcs", "url": "https://github.com/joomla-backports/php-tuf.git"}],
+    "require": {"php-tuf/php-tuf": "1.0.3"}
+}

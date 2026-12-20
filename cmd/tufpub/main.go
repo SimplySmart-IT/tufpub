@@ -1,0 +1,492 @@
+// Command tufpub maintains a TUF repository for Joomla extension updates.
+//
+// Status: proof of concept, not production-ready.
+package main
+
+import (
+	"bufio"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"tufpub/internal/forgejo"
+	"tufpub/internal/joomla"
+	"tufpub/internal/tuf"
+)
+
+const usage = `tufpub - TUF metadata for Joomla extension updates (proof of concept)
+
+Usage: tufpub <command> [options]
+
+  keygen     <name>   write <name>.key (private) and <name>.pub (public)
+  init                create root metadata for a new repository
+  root                write the next root version (replace keys, change threshold, renew)
+  root-sign           add one more signature to the newest root version
+  targets             add or remove targets and sign the next targets version
+  fetch               download a published release (ZIP, changelog.xml, package.json) from Forgejo
+  release             check an extension archive, show what would be published, and sign it
+  withdraw   <path>   take a published archive back
+  snapshot            sign the next snapshot version
+  timestamp           sign timestamp.json (also used for the daily refresh)
+  list                list the paths in the newest targets metadata
+  status              show version and expiry of every role; exit 1 if something needs attention
+
+Run "tufpub <command> -h" for the options of a command.
+Private keys are read from a file, or from standard input when the path is "-".
+Lifetimes default to tufpub.json in the repository (expiry_days), else to
+root 365, targets 180, snapshot 14, timestamp 7 days.
+"targets" without -add or -remove re-signs the targets and applies the
+retention mode, so the mode can be switched at any time.
+Every command that signs targets rewrites updates.xml of each extension from
+the signed data and stores published files below <repo>/targets.
+`
+
+type list []string
+
+func (l *list) String() string     { return strings.Join(*l, ",") }
+func (l *list) Set(v string) error { *l = append(*l, v); return nil }
+
+func fail(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tufpub:", err)
+		os.Exit(1)
+	}
+}
+
+func pubKeys(paths list) []ed25519.PublicKey {
+	var keys []ed25519.PublicKey
+	for _, p := range paths {
+		k, err := tuf.ReadPublicKey(p)
+		fail(err)
+		keys = append(keys, k)
+	}
+	return keys
+}
+
+func privKey(path string) ed25519.PrivateKey {
+	if path == "" {
+		fail(fmt.Errorf("option -key is required"))
+	}
+	k, err := tuf.ReadPrivateKey(path, os.Stdin)
+	fail(err)
+	return k
+}
+
+// lifetime returns the -days value, or the configured default for role.
+func lifetime(r tuf.Repo, role string, flagDays int) int {
+	if flagDays > 0 {
+		return flagDays
+	}
+	cfg, err := r.LoadConfig()
+	fail(err)
+	return cfg.ExpiryDays[role]
+}
+
+// signTargets signs the next targets version. It regenerates every
+// updates.xml and stores the added and regenerated files below <repo>/targets.
+func signTargets(r tuf.Repo, u tuf.TargetsUpdate, retention, key string, days int) {
+	cfg, err := r.LoadConfig()
+	fail(err)
+	if u.Retention = retention; u.Retention == "" {
+		u.Retention = cfg.Retention
+	}
+	u.Days = lifetime(r, tuf.Targets, days)
+	derive := joomla.Derive(cfg.BaseURL)
+	var derived []tuf.Target
+	u.Derive = func(infos []tuf.TargetInfo) ([]tuf.Target, error) {
+		var err error
+		derived, err = derive(infos)
+		return derived, err
+	}
+	v, res, err := r.UpdateTargets(u, privKey(key))
+	fail(err)
+	for _, t := range append(u.Add, derived...) {
+		file := filepath.Join(r.Dir, "targets", filepath.FromSlash(t.Path))
+		fail(os.MkdirAll(filepath.Dir(file), 0o755))
+		fail(os.WriteFile(file, t.Data, 0o644))
+	}
+	fmt.Printf("wrote metadata/%d.targets.json (retention: %s)\n", v, u.Retention)
+	for _, t := range derived {
+		fmt.Println("rewrote   ", t.Path)
+	}
+	for _, p := range res.Removed {
+		fmt.Println("removed   ", p)
+	}
+	for _, p := range res.Archived {
+		fmt.Println("archived  ", p)
+	}
+	for _, p := range res.Unarchived {
+		fmt.Println("unarchived", p)
+	}
+	fmt.Println("next: tufpub snapshot, then tufpub timestamp")
+}
+
+// publishedFile returns the content of a published target from <repo>/targets,
+// or nil if path is not a target. The local copy must match the signed hash.
+func publishedFile(r tuf.Repo, infos []tuf.TargetInfo, path string) []byte {
+	for _, in := range infos {
+		if in.Path != path {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(r.Dir, "targets", filepath.FromSlash(path)))
+		if err != nil {
+			fail(fmt.Errorf("%s is published, but its file is not in <repo>/targets: %w", path, err))
+		}
+		if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != in.SHA256 {
+			fail(fmt.Errorf("targets/%s differs from the signed version; restore the published file first", path))
+		}
+		return data
+	}
+	return nil
+}
+
+func printPlan(r tuf.Repo, p joomla.Plan, baseURL string, add []tuf.Target) {
+	m, s := p.Manifest, p.Settings
+	fmt.Printf("extension   %s  (%s, element %s", s.Name, m.Type, m.Element)
+	if m.Folder != "" {
+		fmt.Printf(", folder %s", m.Folder)
+	}
+	fmt.Printf(", client %s)\n", m.Client)
+	fmt.Printf("version     %s", m.Version)
+	if p.Previous != nil {
+		fmt.Printf("  (newest published: %s)", p.Previous.Attributes.Version)
+	} else {
+		fmt.Print("  (first release of this extension)")
+	}
+	fmt.Printf("\nJoomla      %s   targetplatform %s\n", strings.Join(s.Joomla, ", "), joomla.TargetPlatform(s.Joomla))
+	fmt.Printf("PHP         %s or newer\n", s.PHPMinimum)
+	for _, t := range add {
+		fmt.Printf("publishes   %s/%s  (%d bytes)\n", baseURL, t.Path, len(t.Data))
+	}
+	fmt.Printf("rewrites    %s/%s/updates.xml\n", baseURL, s.Path)
+	fmt.Printf("archive     %d files\n", len(p.Files))
+	if p.Previous != nil {
+		old, err := os.ReadFile(filepath.Join(r.Dir, "targets", filepath.FromSlash(p.Previous.Path)))
+		if err != nil {
+			fmt.Printf("            (no file comparison: %s is not in <repo>/targets)\n", p.Previous.Path)
+		} else if _, before, err := joomla.ReadManifest(old); err == nil {
+			added, removed := joomla.DiffFiles(before, p.Files)
+			fmt.Printf("            compared with %s: %d added, %d removed\n", p.Previous.Attributes.Version, len(added), len(removed))
+			for _, f := range added {
+				fmt.Println("            + " + f)
+			}
+			for _, f := range removed {
+				fmt.Println("            - " + f)
+			}
+		}
+	}
+	for _, w := range p.Warnings {
+		fmt.Println("WARNING     " + w)
+	}
+}
+
+func printRoot(st tuf.RootStatus) {
+	fmt.Printf("root version %d: %d of %d signatures by its own keys", st.Version, st.Have, st.Need)
+	if st.Version > 1 {
+		fmt.Printf(", %d of %d by the keys of version %d", st.PreviousHave, st.Previous, st.Version-1)
+	}
+	if st.Complete() {
+		fmt.Println(" - complete")
+	} else {
+		fmt.Println(" - INCOMPLETE, do not publish yet")
+	}
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	cmd, args := os.Args[1], os.Args[2:]
+	fs := flag.NewFlagSet("tufpub "+cmd, flag.ExitOnError)
+	dir := fs.String("repo", ".", "repository directory (contains metadata/)")
+
+	switch cmd {
+	case "keygen":
+		fail(fs.Parse(args))
+		if fs.NArg() != 1 {
+			fail(fmt.Errorf("keygen needs exactly one name"))
+		}
+		id, err := tuf.GenerateKey(fs.Arg(0))
+		fail(err)
+		fmt.Printf("wrote %s.key and %s.pub, key ID %s\n", fs.Arg(0), fs.Arg(0), id)
+
+	case "init":
+		var root, targets, snapshot, timestamp, signers list
+		fs.Var(&root, "root", "public key file for the root role (repeatable)")
+		fs.Var(&targets, "targets", "public key file for the targets role (repeatable)")
+		fs.Var(&snapshot, "snapshot", "public key file for the snapshot role (repeatable)")
+		fs.Var(&timestamp, "timestamp", "public key file for the timestamp role (repeatable)")
+		fs.Var(&signers, "sign", "private root key file (repeatable, at least the threshold)")
+		threshold := fs.Int("root-threshold", 1, "number of root signatures required")
+		days := fs.Int("days", 0, "lifetime of the root metadata in days")
+		fail(fs.Parse(args))
+		var privs []ed25519.PrivateKey
+		for _, s := range signers {
+			privs = append(privs, privKey(s))
+		}
+		fail(tuf.Repo{Dir: *dir}.Init(tuf.InitOptions{
+			Keys: map[string][]ed25519.PublicKey{
+				tuf.Root: pubKeys(root), tuf.Targets: pubKeys(targets),
+				tuf.Snapshot: pubKeys(snapshot), tuf.Timestamp: pubKeys(timestamp),
+			},
+			RootThreshold: *threshold,
+			Expiry:        tuf.Expiry{tuf.Root: lifetime(tuf.Repo{Dir: *dir}, tuf.Root, *days)},
+		}, privs))
+		fmt.Println("wrote metadata/1.root.json")
+
+	case "targets":
+		var add, custom, remove list
+		fs.Var(&add, "add", "target to add as <path>=<file> (repeatable)")
+		fs.Var(&custom, "custom", "signed attributes as <path>=<json object> (repeatable)")
+		fs.Var(&remove, "remove", "target path to remove (repeatable)")
+		key := fs.String("key", "", "private targets key file, or - for standard input")
+		days := fs.Int("days", 0, "lifetime in days")
+		retention := fs.String("retention", "", "what to do with superseded versions: all, archive or prune (default: tufpub.json, else all)")
+		fail(fs.Parse(args))
+		attrs := map[string]map[string]any{}
+		for _, c := range custom {
+			path, raw, ok := strings.Cut(c, "=")
+			if !ok {
+				fail(fmt.Errorf("-custom %q: expected <path>=<json object>", c))
+			}
+			var obj map[string]any
+			fail(json.Unmarshal([]byte(raw), &obj))
+			attrs[path] = obj
+		}
+		var list []tuf.Target
+		for _, a := range add {
+			path, file, ok := strings.Cut(a, "=")
+			if !ok {
+				fail(fmt.Errorf("-add %q: expected <path>=<file>", a))
+			}
+			data, err := os.ReadFile(file)
+			fail(err)
+			list = append(list, tuf.Target{Path: path, Data: data, Custom: attrs[path]})
+			delete(attrs, path)
+		}
+		for path := range attrs {
+			fail(fmt.Errorf("-custom given for %q, which is not added", path))
+		}
+		signTargets(tuf.Repo{Dir: *dir}, tuf.TargetsUpdate{Add: list, Remove: remove}, *retention, *key, *days)
+
+	case "fetch":
+		server := fs.String("server", "", "address of the Forgejo server, https://...")
+		source := fs.String("source", "", "repository of the extension as owner/name")
+		tag := fs.String("tag", "", "tag of the published release")
+		out := fs.String("out", "", "directory for the downloaded files")
+		pre := fs.Bool("prerelease", false, "accept a release marked as pre-release")
+		fail(fs.Parse(args))
+		if *server == "" || *source == "" || *tag == "" || *out == "" {
+			fail(fmt.Errorf("fetch needs -server, -source, -tag and -out; the API token is read from the environment variable FORGEJO_TOKEN"))
+		}
+		files, err := forgejo.Fetch(forgejo.Options{Server: *server, Repo: *source, Tag: *tag,
+			Token: os.Getenv("FORGEJO_TOKEN"), PreRelease: *pre, Out: *out})
+		fail(err)
+		for _, f := range files {
+			fmt.Printf("%s  %8d  %s\n", f.SHA256, f.Size, filepath.Join(*out, f.Name))
+		}
+
+	case "release":
+		zipFile := fs.String("zip", "", "extension archive to publish")
+		pkgFile := fs.String("package", "package.json", "package.json of the extension, with config.release")
+		changelog := fs.String("changelog", "", "changelog.xml to publish next to updates.xml (optional)")
+		key := fs.String("key", "", "private targets key file, or - for standard input (needs -yes)")
+		days := fs.Int("days", 0, "lifetime in days")
+		retention := fs.String("retention", "", "all, archive or prune (default: tufpub.json, else all)")
+		yes := fs.Bool("yes", false, "do not ask for confirmation")
+		dry := fs.Bool("dry-run", false, "show what would be published and stop")
+		fail(fs.Parse(args))
+		if *zipFile == "" {
+			fail(fmt.Errorf("option -zip is required"))
+		}
+		archive, err := os.ReadFile(*zipFile)
+		fail(err)
+		pkg, err := os.ReadFile(*pkgFile)
+		fail(err)
+		r := tuf.Repo{Dir: *dir}
+		cfg, err := r.LoadConfig()
+		fail(err)
+		if cfg.BaseURL == "" {
+			fail(fmt.Errorf("tufpub.json needs base_url"))
+		}
+		existing, err := r.TargetInfos()
+		fail(err)
+		plan, err := joomla.NewPlan(archive, pkg, existing)
+		fail(err)
+		add := []tuf.Target{{Path: plan.Path, Data: archive, Custom: plan.Attributes.Map()}}
+		changelogNote := ""
+		if *changelog != "" {
+			incoming, err := os.ReadFile(*changelog)
+			fail(err)
+			path := plan.Settings.Path + "/changelog.xml"
+			merged, added, err := joomla.MergeChangelog(publishedFile(r, existing, path), incoming, plan.Manifest)
+			fail(err)
+			add = append(add, tuf.Target{Path: path, Data: merged})
+			changelogNote = "changelog   adds " + strings.Join(added, ", ")
+		}
+		printPlan(r, plan, cfg.BaseURL, add)
+		if changelogNote != "" {
+			fmt.Println(changelogNote)
+		}
+		if *dry {
+			return
+		}
+		if !*yes {
+			if *key == "-" {
+				fail(fmt.Errorf("with -key - the confirmation cannot be asked; add -yes after checking with -dry-run"))
+			}
+			fmt.Printf("\nType the version (%s) to publish it: ", plan.Manifest.Version)
+			answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+			if strings.TrimSpace(answer) != plan.Manifest.Version {
+				fail(fmt.Errorf("not confirmed, nothing was signed"))
+			}
+		}
+		signTargets(r, tuf.TargetsUpdate{Add: add}, *retention, *key, *days)
+
+	case "withdraw":
+		key := fs.String("key", "", "private targets key file, or - for standard input")
+		days := fs.Int("days", 0, "lifetime in days")
+		retention := fs.String("retention", "", "all, archive or prune (default: tufpub.json, else all)")
+		fail(fs.Parse(args))
+		if fs.NArg() == 0 {
+			fail(fmt.Errorf("withdraw needs at least one target path (see tufpub list); options come first"))
+		}
+		r := tuf.Repo{Dir: *dir}
+		existing, err := r.TargetInfos()
+		fail(err)
+		logs := map[string][]byte{} // changelog path -> new content
+		for _, in := range existing {
+			for _, p := range fs.Args() {
+				path := filepath.ToSlash(filepath.Dir(p)) + "/changelog.xml"
+				if in.Path != p || in.Attributes.Version == "" {
+					continue
+				}
+				data := logs[path]
+				if data == nil {
+					data = publishedFile(r, existing, path)
+				}
+				if data != nil {
+					logs[path], err = joomla.RemoveChangelogVersion(data, in.Attributes.Version)
+					fail(err)
+				}
+			}
+		}
+		var add []tuf.Target
+		for path, data := range logs {
+			add = append(add, tuf.Target{Path: path, Data: data})
+			fmt.Println("rewrote    " + path)
+		}
+		signTargets(r, tuf.TargetsUpdate{Remove: fs.Args(), Add: add}, *retention, *key, *days)
+		for _, p := range fs.Args() {
+			file := filepath.Join(r.Dir, "targets", filepath.FromSlash(p))
+			if err := os.Remove(file); err == nil {
+				fmt.Println("deleted    targets/" + p)
+			} else if !os.IsNotExist(err) {
+				fail(err)
+			}
+		}
+
+	case "root":
+		var signers list
+		sets := map[string]*list{}
+		for _, role := range tuf.Roles {
+			sets[role] = new(list)
+			fs.Var(sets[role], role, "public key file; replaces all keys of the "+role+" role (repeatable)")
+		}
+		fs.Var(&signers, "sign", "private root key file (repeatable); old and new root keys must sign")
+		threshold := fs.Int("root-threshold", 0, "new number of root signatures required (0 keeps it)")
+		days := fs.Int("days", 0, "lifetime in days")
+		fail(fs.Parse(args))
+		change := tuf.RootChange{Keys: map[string][]ed25519.PublicKey{}, RootThreshold: *threshold}
+		for role, paths := range sets {
+			if len(*paths) > 0 {
+				change.Keys[role] = pubKeys(*paths)
+			}
+		}
+		var privs []ed25519.PrivateKey
+		for _, s := range signers {
+			privs = append(privs, privKey(s))
+		}
+		r := tuf.Repo{Dir: *dir}
+		change.Days = lifetime(r, tuf.Root, *days)
+		st, err := r.RotateRoot(change, privs)
+		fail(err)
+		printRoot(st)
+
+	case "root-sign":
+		key := fs.String("key", "", "private root key file, or - for standard input")
+		fail(fs.Parse(args))
+		st, err := tuf.Repo{Dir: *dir}.SignRoot(privKey(*key))
+		fail(err)
+		printRoot(st)
+
+	case "status":
+		warn := fs.Int("warn-days", 0, "also fail when a role expires within this many days")
+		fail(fs.Parse(args))
+		r := tuf.Repo{Dir: *dir}
+		rootSt, err := r.RootStatus()
+		fail(err)
+		printRoot(rootSt)
+		roles, err := r.Status()
+		fail(err)
+		ok := rootSt.Complete() && len(roles) == len(tuf.Roles)
+		now := time.Now()
+		for _, s := range roles {
+			left := s.Expires.Sub(now)
+			note := ""
+			if left <= 0 {
+				note, ok = "  EXPIRED", false
+			} else if left < time.Duration(*warn)*24*time.Hour {
+				note, ok = "  expires soon", false
+			}
+			extra := ""
+			if s.Role == tuf.Targets {
+				extra = fmt.Sprintf(", %d targets", s.Targets)
+			}
+			fmt.Printf("%-9s version %-4d expires %s (%.1f days)%s%s\n", s.Role, s.Version,
+				s.Expires.Format(time.RFC3339), left.Hours()/24, extra, note)
+		}
+		if len(roles) != len(tuf.Roles) {
+			fmt.Println("metadata is missing for at least one role")
+		}
+		if !ok {
+			os.Exit(1)
+		}
+
+	case "snapshot":
+		key := fs.String("key", "", "private snapshot key file, or - for standard input")
+		days := fs.Int("days", 0, "lifetime in days")
+		fail(fs.Parse(args))
+		v, err := tuf.Repo{Dir: *dir}.WriteSnapshot(privKey(*key), lifetime(tuf.Repo{Dir: *dir}, tuf.Snapshot, *days))
+		fail(err)
+		fmt.Printf("wrote metadata/%d.snapshot.json\n", v)
+
+	case "timestamp":
+		key := fs.String("key", "", "private timestamp key file, or - for standard input")
+		days := fs.Int("days", 0, "lifetime in days")
+		fail(fs.Parse(args))
+		v, err := tuf.Repo{Dir: *dir}.WriteTimestamp(privKey(*key), lifetime(tuf.Repo{Dir: *dir}, tuf.Timestamp, *days))
+		fail(err)
+		fmt.Printf("wrote metadata/timestamp.json, version %d\n", v)
+
+	case "list":
+		fail(fs.Parse(args))
+		paths, err := tuf.Repo{Dir: *dir}.TargetPaths()
+		fail(err)
+		for _, p := range paths {
+			fmt.Println(p)
+		}
+
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+}

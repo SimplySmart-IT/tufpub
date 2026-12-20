@@ -1,0 +1,170 @@
+// Package forgejo downloads what a release needs from a Forgejo (or Gitea)
+// server: the assets of a published release and the package.json of its tag.
+package forgejo
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// maxAsset caps the size of one downloaded file.
+const maxAsset = 200 << 20
+
+var (
+	repoName  = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+	assetName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+)
+
+// Options select the release to download.
+type Options struct {
+	Server     string // e.g. https://git.example.org
+	Repo       string // owner/name
+	Tag        string
+	Token      string // API token, may be empty for public repositories
+	PreRelease bool   // also accept a release marked as pre-release
+	Out        string // directory the files are written to
+}
+
+// File is one downloaded file.
+type File struct {
+	Name   string
+	Size   int64
+	SHA256 string
+}
+
+// Fetch downloads the single ZIP asset, changelog.xml if the release has one,
+// and package.json as of the tag. Drafts are refused: only what was published
+// on the server can be released. The token is sent to Server only.
+func Fetch(o Options) ([]File, error) {
+	base, err := url.Parse(strings.TrimRight(o.Server, "/"))
+	if err != nil || base.Scheme != "https" || base.Host == "" {
+		return nil, fmt.Errorf("server must be an https:// address")
+	}
+	if !repoName.MatchString(o.Repo) {
+		return nil, fmt.Errorf("source must be given as owner/name")
+	}
+	client := &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Host != base.Host || req.URL.Scheme != "https" {
+			return fmt.Errorf("refusing redirect to %s", req.URL.Host)
+		}
+		return nil
+	}}
+	get := func(u string) (*http.Response, error) {
+		parsed, err := url.Parse(u)
+		if err != nil || parsed.Host != base.Host || parsed.Scheme != "https" {
+			return nil, fmt.Errorf("refusing to download from %q: not on %s", u, base.Host)
+		}
+		req, _ := http.NewRequest(http.MethodGet, u, nil)
+		if o.Token != "" {
+			req.Header.Set("Authorization", "token "+o.Token)
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if res.StatusCode != http.StatusOK {
+			res.Body.Close()
+			return nil, fmt.Errorf("%s: %s", parsed.Path, res.Status)
+		}
+		return res, nil
+	}
+	api := base.String() + "/api/v1/repos/" + o.Repo
+
+	res, err := get(api + "/releases/tags/" + url.PathEscape(o.Tag))
+	if err != nil {
+		return nil, err
+	}
+	var rel struct {
+		TagName    string `json:"tag_name"`
+		Draft      bool   `json:"draft"`
+		PreRelease bool   `json:"prerelease"`
+		Assets     []struct {
+			Name string `json:"name"`
+			URL  string `json:"browser_download_url"`
+		} `json:"assets"`
+	}
+	err = json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&rel)
+	res.Body.Close()
+	if err != nil {
+		return nil, fmt.Errorf("release %s: %w", o.Tag, err)
+	}
+	switch {
+	case rel.TagName != o.Tag:
+		return nil, fmt.Errorf("asked for tag %q, server answered with %q", o.Tag, rel.TagName)
+	case rel.Draft:
+		return nil, fmt.Errorf("release %s is a draft; publish it on the server first", o.Tag)
+	case rel.PreRelease && !o.PreRelease:
+		return nil, fmt.Errorf("release %s is marked as pre-release; pass -prerelease to accept it", o.Tag)
+	}
+	want := map[string]string{} // file name -> address
+	zips := 0
+	for _, a := range rel.Assets {
+		if !assetName.MatchString(a.Name) {
+			return nil, fmt.Errorf("asset name %q is not accepted", a.Name)
+		}
+		if strings.HasSuffix(strings.ToLower(a.Name), ".zip") {
+			zips++
+			want[a.Name] = a.URL
+		} else if a.Name == "changelog.xml" {
+			want[a.Name] = a.URL
+		}
+	}
+	if zips != 1 {
+		return nil, fmt.Errorf("release %s has %d ZIP assets, expected exactly one", o.Tag, zips)
+	}
+	want["package.json"] = api + "/raw/package.json?ref=" + url.QueryEscape(o.Tag)
+
+	if err := os.MkdirAll(o.Out, 0o755); err != nil {
+		return nil, err
+	}
+	var files []File
+	for _, name := range []string{"package.json", "changelog.xml"} {
+		if u, ok := want[name]; ok {
+			f, err := download(get, u, filepath.Join(o.Out, name))
+			if err != nil {
+				return nil, err
+			}
+			files = append(files, f)
+			delete(want, name)
+		}
+	}
+	for name, u := range want { // the one ZIP
+		f, err := download(get, u, filepath.Join(o.Out, name))
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, f)
+	}
+	return files, nil
+}
+
+func download(get func(string) (*http.Response, error), u, file string) (File, error) {
+	res, err := get(u)
+	if err != nil {
+		return File{}, err
+	}
+	defer res.Body.Close()
+	out, err := os.Create(file)
+	if err != nil {
+		return File{}, err
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(res.Body, maxAsset+1))
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && n > maxAsset {
+		err = fmt.Errorf("%s is larger than %d MB", filepath.Base(file), maxAsset>>20)
+	}
+	return File{Name: filepath.Base(file), Size: n, SHA256: hex.EncodeToString(h.Sum(nil))}, err
+}

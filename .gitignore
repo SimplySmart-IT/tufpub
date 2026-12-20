@@ -1,0 +1,6 @@
+# private keys never belong in a repository
+*.key
+# build output and test work directories
+/tufpub
+work.*/
+vendor/
