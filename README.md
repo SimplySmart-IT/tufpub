@@ -12,7 +12,8 @@ Joomla (1.0.3, Joomla 5.1 and later) accepts.
 
 | Command | Purpose |
 |---|---|
-| `keygen <name>` | create an ed25519 key pair (`<name>.key`, `<name>.pub`) |
+| `keygen <name>` | create an ed25519 key pair (`<name>.key`, `<name>.pub`); the private key is encrypted with a passphrase |
+| `passwd <file>` | change the passphrase of a private key file |
 | `init` | write root metadata for a new repository |
 | `root` | write the next root version: replace the keys of a role, change the threshold, renew the expiry |
 | `root-sign` | add one more signature to the newest root, for root keys held by different people |
@@ -23,6 +24,28 @@ Joomla (1.0.3, Joomla 5.1 and later) accepts.
 | `status` | version and expiry of every role; exits 1 if root is incomplete, a role is missing or expired |
 
 Private keys are read from a file, or from standard input with `-key -`.
+
+### Private keys
+
+`keygen` asks for a passphrase (at least 12 characters) and stores the private
+key encrypted: Argon2id derives the key, XChaCha20-Poly1305 encrypts the seed.
+Every command that signs asks for the passphrase again. It is read from the
+terminal only, never from standard input, an argument or the environment, so
+it does not end up in a shell history or a process list. The confirmation of
+`release` is asked on the terminal too.
+
+`keygen -plain` writes the bare seed instead. Use it for a key that a
+scheduled job takes from a secret store, such as the timestamp key, and
+delete the file once the secret is stored. `passwd` changes the passphrase of
+an existing file, `passwd -plain` removes it.
+
+The encryption protects a key file that is copied or lands in a backup. It
+does not protect against someone who can watch the terminal while the
+passphrase is typed. There is no way to recover a forgotten passphrase: for a
+root key that means replacing the key with the other root keys, so keep a
+backup of the key file and of the passphrase in different places.
+
+Keep key files outside of every repository.
 
 A repository is one directory (`-repo`); the tool has no built-in host or
 project, so several repositories can live side by side. An optional

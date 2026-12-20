@@ -4,7 +4,6 @@
 package main
 
 import (
-	"bufio"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
@@ -28,7 +27,8 @@ const usage = `tufpub - TUF metadata for Joomla extension updates (proof of conc
 
 Usage: tufpub <command> [options]
 
-  keygen     <name>   write <name>.key (private) and <name>.pub (public)
+  keygen     <name>   write <name>.key (private, encrypted with a passphrase) and <name>.pub (public)
+  passwd     <file>   change the passphrase of a private key file
   init                create root metadata for a new repository
   root                write the next root version (replace keys, change threshold, renew)
   root-sign           add one more signature to the newest root version
@@ -44,6 +44,9 @@ Usage: tufpub <command> [options]
 
 Run "tufpub <command> -h" for the options of a command.
 Private keys are read from a file, or from standard input when the path is "-".
+The passphrase of an encrypted key is asked on the terminal, never read from
+standard input or the environment. "keygen -plain" writes an unencrypted key
+for a scheduled job that takes it from a secret store.
 Lifetimes default to tufpub.json in the repository (expiry_days), else to
 root 365, targets 180, snapshot 14, timestamp 7 days.
 "targets" without -add or -remove re-signs the targets and applies the
@@ -78,7 +81,11 @@ func privKey(path string) ed25519.PrivateKey {
 	if path == "" {
 		fail(fmt.Errorf("option -key is required"))
 	}
-	k, err := tuf.ReadPrivateKey(path, os.Stdin)
+	label := path
+	if path == "-" {
+		label = "the key on standard input"
+	}
+	k, err := tuf.ReadPrivateKey(path, os.Stdin, askPassphrase(label))
 	fail(err)
 	return k
 }
@@ -244,13 +251,44 @@ func main() {
 		fmt.Println("tufpub", Version)
 
 	case "keygen":
+		plain := fs.Bool("plain", false, "store the private key unencrypted (for a key kept in a secret store)")
 		fail(fs.Parse(args))
 		if fs.NArg() != 1 {
 			fail(fmt.Errorf("keygen needs exactly one name"))
 		}
-		id, err := tuf.GenerateKey(fs.Arg(0))
+		for _, ext := range []string{".key", ".pub"} {
+			if _, err := os.Stat(fs.Arg(0) + ext); err == nil {
+				fail(fmt.Errorf("%s%s exists already", fs.Arg(0), ext))
+			}
+		}
+		var passphrase []byte
+		if !*plain {
+			passphrase = newPassphrase(fs.Arg(0) + ".key")
+		}
+		id, err := tuf.GenerateKey(fs.Arg(0), passphrase)
 		fail(err)
 		fmt.Printf("wrote %s.key and %s.pub, key ID %s\n", fs.Arg(0), fs.Arg(0), id)
+		if *plain {
+			fmt.Printf("%s.key is NOT encrypted: move it into a secret store and delete the file\n", fs.Arg(0))
+		}
+
+	case "passwd":
+		plain := fs.Bool("plain", false, "remove the passphrase and store the key unencrypted")
+		fail(fs.Parse(args))
+		if fs.NArg() != 1 || fs.Arg(0) == "-" {
+			fail(fmt.Errorf("passwd needs exactly one key file"))
+		}
+		k := privKey(fs.Arg(0))
+		var passphrase []byte
+		if !*plain {
+			passphrase = newPassphrase(fs.Arg(0))
+		}
+		fail(tuf.RewriteKey(fs.Arg(0), k, passphrase))
+		if *plain {
+			fmt.Printf("%s is now NOT encrypted\n", fs.Arg(0))
+		} else {
+			fmt.Printf("%s is encrypted with the new passphrase\n", fs.Arg(0))
+		}
 
 	case "init":
 		var root, targets, snapshot, timestamp, signers list
@@ -334,7 +372,7 @@ func main() {
 		zipFile := fs.String("zip", "", "extension archive to publish")
 		pkgFile := fs.String("package", "package.json", "package.json of the extension, with config.release")
 		changelog := fs.String("changelog", "", "changelog.xml to publish next to updates.xml (optional)")
-		key := fs.String("key", "", "private targets key file, or - for standard input (needs -yes)")
+		key := fs.String("key", "", "private targets key file, or - for standard input")
 		days := fs.Int("days", 0, "lifetime in days")
 		retention := fs.String("retention", "", "all, archive or prune (default: tufpub.json, else all)")
 		yes := fs.Bool("yes", false, "do not ask for confirmation")
@@ -391,12 +429,8 @@ func main() {
 			return
 		}
 		if !*yes {
-			if *key == "-" {
-				fail(fmt.Errorf("with -key - the confirmation cannot be asked; add -yes after checking with -dry-run"))
-			}
-			fmt.Printf("\nType the version (%s) to publish it: ", plan.Manifest.Version)
-			answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-			if strings.TrimSpace(answer) != plan.Manifest.Version {
+			answer := confirm(fmt.Sprintf("\nType the version (%s) to publish it: ", plan.Manifest.Version), *key == "-")
+			if answer != plan.Manifest.Version {
 				fail(fmt.Errorf("not confirmed, nothing was signed"))
 			}
 		}

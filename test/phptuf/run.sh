@@ -16,7 +16,7 @@ docker run --rm -v "$root:/src" -v tufpub-gomod:/go/pkg/mod -w /src -e CGO_ENABL
 t() { docker run --rm -i -v "$work:/w" -w /w "$go_image" ./tufpub "$@"; }
 
 mkdir -p "$work/keys" "$work/repo" "$work/targets/pkg_demo"
-for role in root targets snapshot timestamp; do t keygen "keys/$role" >/dev/null; done
+for role in root targets snapshot timestamp; do t keygen -plain "keys/$role" >/dev/null; done
 t init -repo repo -root keys/root.pub -targets keys/targets.pub -snapshot keys/snapshot.pub \
     -timestamp keys/timestamp.pub -sign keys/root.key
 
@@ -41,8 +41,8 @@ t timestamp -repo repo -key keys/timestamp.key   # daily refresh
 
 # Root rotation: new root key and new timestamp key. The new root needs the
 # signature of the old and of the new root key; they arrive in two steps.
-t keygen keys/root2 >/dev/null
-t keygen keys/timestamp2 >/dev/null
+t keygen -plain keys/root2 >/dev/null
+t keygen -plain keys/timestamp2 >/dev/null
 t root -repo repo -root keys/root2.pub -timestamp keys/timestamp2.pub -sign keys/root2.key
 if t status -repo repo >/dev/null; then echo "status must fail while root is incomplete"; exit 1; fi
 t root-sign -repo repo -key - < "$work/keys/root.key"
