@@ -36,7 +36,8 @@ func (m Manifest) PackageName() string {
 	case "template":
 		return "tpl_" + m.Element
 	case "file":
-		return "file_" + m.Element
+		// Joomla's own prefix for this type, see FileAdapter::loadLanguage
+		return "files_" + strings.TrimPrefix(m.Element, "files_")
 	}
 	return m.Element // mod_, com_ and pkg_ are part of the element
 }
