@@ -2,6 +2,7 @@ package tuf
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"errors"
 	"os"
 	"path/filepath"
@@ -89,5 +90,34 @@ func TestShortPassphrase(t *testing.T) {
 	}
 	if _, err := os.Stat(base + ".key"); err == nil {
 		t.Fatal("key file written despite the error")
+	}
+}
+
+func TestPassphraseLimits(t *testing.T) {
+	dir := t.TempDir()
+	r := Repo{Dir: dir}
+	cfg, err := r.LoadConfig()
+	if err != nil || cfg.MinPassphrase != 12 || cfg.MinMasterPassword != 8 {
+		t.Fatalf("defaults: %+v %v", cfg, err)
+	}
+	write := func(s string) {
+		if err := os.WriteFile(filepath.Join(dir, "tufpub.json"), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"min_passphrase": 20, "min_master_password": 9}`)
+	if cfg, err = r.LoadConfig(); err != nil || cfg.MinPassphrase != 20 || cfg.MinMasterPassword != 9 {
+		t.Fatalf("set: %+v %v", cfg, err)
+	}
+	write(`{"min_master_password": 4}`)
+	if _, err = r.LoadConfig(); err == nil {
+		t.Fatal("a limit below the floor was accepted")
+	}
+	// characters, not bytes: eight umlauts are eight characters
+	if _, err := EncryptKey(ed25519.NewKeyFromSeed(make([]byte, 32)), []byte("ääääääää")); err != nil {
+		t.Errorf("8 characters refused: %v", err)
+	}
+	if _, err := EncryptKey(ed25519.NewKeyFromSeed(make([]byte, 32)), []byte("äääääää")); err == nil {
+		t.Error("7 characters accepted")
 	}
 }

@@ -97,6 +97,16 @@ passphrase you type once; the timestamp key is written unencrypted for a schedul
 same one by one, for example when the root key is created on another machine.
 
 
+How long a new passphrase has to be is a setting of the repository, in `tufpub.json`:
+
+```json
+{ "min_passphrase": 12, "min_master_password": 8 }
+```
+
+These are the defaults. `min_passphrase` applies to passphrases of key files, `min_master_password` to the
+master password of a KeePassXC database that `setup` creates. Lengths are counted in characters; neither can be
+set below 8. Passphrases and databases that exist already are never checked.
+
 `keygen` asks for a passphrase (at least 12 characters) and stores the private
 key encrypted: Argon2id derives the key, XChaCha20-Poly1305 encrypts the seed.
 Every command that signs asks for the passphrase again. It is read from the
@@ -163,7 +173,7 @@ tufpub publish -repo . -source owner/extension -tag 2.1.0
 ```
 
 If the database file does not exist yet, `setup` offers to create it: you confirm with `yes` and choose its
-master password (at least 12 characters, typed twice). The file and its directory are readable by you alone. A
+master password (typed twice; at least 8 characters, and below 12 a note reminds you of what it protects). The file and its directory are readable by you alone. A
 database that should need more than a password, a key file for example, has to be created in KeePassXC itself.
 
 There are two ways to use it, chosen by whether a keys directory is set:

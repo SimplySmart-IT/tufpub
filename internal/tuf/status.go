@@ -3,6 +3,7 @@ package tuf
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,11 +29,17 @@ type Config struct {
 	// Server is the Forgejo server "fetch" and "publish" download from when
 	// -server is not given, e.g. "https://git.example.org".
 	Server string `json:"server"`
+	// MinPassphrase and MinMasterPassword are the shortest lengths, in
+	// characters, accepted when a passphrase for key files or the master
+	// password of a new KeePassXC database is chosen. Defaults: 12 and 8;
+	// neither can be set below FloorPassphrase. Existing ones are never checked.
+	MinPassphrase     int `json:"min_passphrase"`
+	MinMasterPassword int `json:"min_master_password"`
 }
 
 // LoadConfig reads <Dir>/tufpub.json; a missing file yields the defaults.
 func (r Repo) LoadConfig() (Config, error) {
-	cfg := Config{ExpiryDays: Expiry{}, Retention: RetainAll}
+	cfg := Config{ExpiryDays: Expiry{}, Retention: RetainAll, MinPassphrase: MinPassphrase, MinMasterPassword: FloorPassphrase}
 	for role, days := range DefaultExpiry {
 		cfg.ExpiryDays[role] = days
 	}
@@ -58,6 +65,15 @@ func (r Repo) LoadConfig() (Config, error) {
 			return cfg, errors.New("tufpub.json: base_url must start with https://")
 		}
 		cfg.BaseURL = strings.TrimRight(file.BaseURL, "/")
+	}
+	for name, set := range map[string][2]*int{"min_passphrase": {&file.MinPassphrase, &cfg.MinPassphrase}, "min_master_password": {&file.MinMasterPassword, &cfg.MinMasterPassword}} {
+		if *set[0] == 0 {
+			continue
+		}
+		if *set[0] < FloorPassphrase {
+			return cfg, fmt.Errorf("tufpub.json: %s cannot be lower than %d", name, FloorPassphrase)
+		}
+		*set[1] = *set[0]
 	}
 	cfg.TagSigners = file.TagSigners
 	if file.Server != "" && !strings.HasPrefix(file.Server, "https://") {

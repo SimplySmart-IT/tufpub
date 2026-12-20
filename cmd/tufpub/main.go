@@ -463,6 +463,7 @@ func run(cmd string, args []string) {
 	case "keygen":
 		plain := fs.Bool("plain", false, "store the private key unencrypted (for a key kept in a secret store)")
 		fail(fs.Parse(args))
+		loadLimits(*dir)
 		if fs.NArg() != 1 {
 			fail(fmt.Errorf("keygen needs exactly one name"))
 		}
@@ -485,6 +486,7 @@ func run(cmd string, args []string) {
 	case "passwd":
 		plain := fs.Bool("plain", false, "remove the passphrase and store the key unencrypted")
 		fail(fs.Parse(args))
+		loadLimits(*dir)
 		if fs.NArg() != 1 || fs.Arg(0) == "-" {
 			fail(fmt.Errorf("passwd needs exactly one key file"))
 		}
@@ -617,6 +619,7 @@ func run(cmd string, args []string) {
 
 	case "setup":
 		fail(fs.Parse(args))
+		loadLimits(*dir)
 		r := tuf.Repo{Dir: *dir}
 		store := keepassClient()
 		if keysDir == "" && store == nil {
@@ -630,7 +633,7 @@ func run(cmd string, args []string) {
 			if confirm(fmt.Sprintf("The KeePassXC database %s does not exist. Type yes to create it: ", kpDB), false) != "yes" {
 				fail(fmt.Errorf("nothing was created"))
 			}
-			fail(store.CreateDatabase(newPassphrase("the new KeePassXC database (its master password)")))
+			fail(store.CreateDatabase(newMasterPassword(kpDB)))
 			fmt.Printf("created the KeePassXC database %s\n", kpDB)
 		}
 		// where the key files are written: the keys directory, or a

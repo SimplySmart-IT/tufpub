@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
@@ -17,8 +18,13 @@ import (
 // authenticated data, so a file cannot be relabelled as another format.
 const keyFormat = "tufpub-key-v1"
 
-// MinPassphrase is the shortest passphrase accepted for a new key file.
-const MinPassphrase = 12
+// MinPassphrase is the shortest passphrase asked for a new key file, unless
+// tufpub.json sets another length (min_passphrase). FloorPassphrase is the
+// length no setting can go below; EncryptKey refuses anything shorter.
+const (
+	MinPassphrase   = 12
+	FloorPassphrase = 8
+)
 
 // ErrPassphrase is returned when a key file cannot be decrypted: the
 // passphrase is wrong, or the file was changed.
@@ -58,8 +64,8 @@ func (k encryptedKey) header() []byte {
 
 // EncryptKey returns the content of an encrypted key file for priv.
 func EncryptKey(priv ed25519.PrivateKey, passphrase []byte) ([]byte, error) {
-	if len(passphrase) < MinPassphrase {
-		return nil, fmt.Errorf("the passphrase needs at least %d characters", MinPassphrase)
+	if utf8.RuneCount(passphrase) < FloorPassphrase {
+		return nil, fmt.Errorf("the passphrase needs at least %d characters", FloorPassphrase)
 	}
 	salt := make([]byte, 16)
 	nonce := make([]byte, chacha20poly1305.NonceSizeX)
