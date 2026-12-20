@@ -48,6 +48,7 @@ Usage: tufpub                    menu on the terminal (same as "tufpub ui")
   withdraw   <path>   take a published archive back
   changelog           replace the published changelog.xml of an extension by an edited one
   renew               sign snapshot and timestamp again in one step
+  deploy              transfer the repository to the update host with its scripts/deploy.sh
   snapshot            sign the next snapshot version
   timestamp           sign timestamp.json (also used for the daily refresh)
   list                list the paths in the newest targets metadata
@@ -110,6 +111,7 @@ var keysDir string
 var (
 	kpDB, kpEntry string
 	kpToken       string // entry whose password is the Forgejo API token (-keepass-token)
+	kpDeploy      string // entry with target and login of the update host (-keepass-deploy)
 	kp            *keepass.Client
 	kpAsked       bool // the passphrase of the entry was fetched already
 )
@@ -119,7 +121,7 @@ const inKeePass = "keepass:"
 
 // keepassClient returns the client for the configured entry, or nil.
 func keepassClient() *keepass.Client {
-	if kpEntry == "" && (kpDB == "" || kpToken != "") {
+	if kpEntry == "" && (kpDB == "" || kpToken != "" || kpDeploy != "") {
 		return nil // no KeePassXC, or only the API token comes from it
 	}
 	if kpDB == "" {
@@ -423,6 +425,10 @@ func printRoot(st tuf.RootStatus) {
 }
 
 func main() {
+	if socket := os.Getenv(askpassEnv); socket != "" {
+		askpassMain(socket) // started by ssh during a transfer
+		return
+	}
 	if len(os.Args) < 2 {
 		// without a command: the menu, if there is a terminal to show it on
 		if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
@@ -450,6 +456,11 @@ func run(cmd string, args []string) {
 	if kpToken == "" {
 		kpToken = os.Getenv("TUFPUB_KEEPASS_TOKEN_ENTRY")
 	}
+	if kpDeploy == "" {
+		kpDeploy = os.Getenv("TUFPUB_KEEPASS_DEPLOY_ENTRY")
+	}
+	fs.StringVar(&kpDeploy, "keepass-deploy", kpDeploy,
+		"entry in the KeePassXC database with target and login of the update host, used by deploy (default: $TUFPUB_KEEPASS_DEPLOY_ENTRY)")
 	fs.StringVar(&kpToken, "keepass-token", kpToken,
 		"entry in the KeePassXC database whose password is the Forgejo API token, used when $FORGEJO_TOKEN is not set (default: $TUFPUB_KEEPASS_TOKEN_ENTRY)")
 	fs.StringVar(&kpDB, "keepass-db", kpDB, "KeePassXC database with the passphrase of the keys (default: $TUFPUB_KEEPASS_DB)")
@@ -1021,6 +1032,19 @@ Back up the directory and the passphrase in different places.
 		v, err = r.WriteTimestamp(privKey(timestamp), lifetime(r, tuf.Timestamp, 0))
 		fail(err)
 		fmt.Printf("wrote metadata/timestamp.json, version %d\n", v)
+
+	case "deploy":
+		dry := fs.Bool("dry-run", false, "show what would be transferred")
+		metadataOnly := fs.Bool("metadata-only", false, "transfer metadata/ alone")
+		fail(fs.Parse(args))
+		var pass []string
+		if *dry {
+			pass = append(pass, "--dry-run")
+		}
+		if *metadataOnly {
+			pass = append(pass, "--metadata-only")
+		}
+		runDeploy(tuf.Repo{Dir: *dir}, kpDeploy, pass)
 
 	case "snapshot":
 		key := fs.String("key", "", "private snapshot key file, or - for standard input")

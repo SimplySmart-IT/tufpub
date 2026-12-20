@@ -286,8 +286,8 @@ var uiSwitch = uiAction{
 	Apply: func(m *uiModel, f []uiField) error {
 		// the fields in the order of the dialog
 		next := uiSettings{Dir: expandHome(f[0].Value), KeepassDB: expandHome(f[1].Value), KeepassEntry: f[2].Value,
-			KeepassToken: f[3].Value, Keys: expandHome(f[4].Value)}
-		token := strings.TrimSpace(f[5].Value)
+			KeepassToken: f[3].Value, KeepassDeploy: f[4].Value, Keys: expandHome(f[5].Value)}
+		token := strings.TrimSpace(f[6].Value)
 		note := ""
 		abs, err := filepath.Abs(next.Dir)
 		if err != nil {
@@ -296,11 +296,11 @@ var uiSwitch = uiAction{
 		if st, err := os.Stat(abs); err != nil || !st.IsDir() {
 			return fmt.Errorf("%s is not a directory", abs)
 		}
-		if (next.KeepassEntry != "" || next.KeepassToken != "") && next.KeepassDB == "" {
+		if (next.KeepassEntry != "" || next.KeepassToken != "" || next.KeepassDeploy != "") && next.KeepassDB == "" {
 			return fmt.Errorf("a KeePassXC entry needs the database it is in")
 		}
-		if next.KeepassDB != "" && next.KeepassEntry == "" && next.KeepassToken == "" {
-			return fmt.Errorf("the KeePassXC database needs an entry: for the keys, the token, or both")
+		if next.KeepassDB != "" && next.KeepassEntry == "" && next.KeepassToken == "" && next.KeepassDeploy == "" {
+			return fmt.Errorf("the KeePassXC database needs an entry: for the keys, the token or the transfer")
 		}
 		if next.KeepassDB != "" {
 			st, err := os.Stat(next.KeepassDB)
@@ -335,12 +335,14 @@ func (m *uiModel) switchForm(u uiSettings, token string) {
 	m.fields = []uiField{
 		{Section: "Repository", Label: "Directory", Value: u.Dir,
 			Hint: "Tab completes a typed path", Suggest: dirs, Path: pathDir},
-		{Section: "Keys and token in KeePassXC (recommended)", Label: "Database", Value: u.KeepassDB,
+		{Section: "Keys, token and login in KeePassXC (recommended)", Label: "Database", Value: u.KeepassDB,
 			Hint: "the .kdbx file; setup offers to create a missing one; empty: no KeePassXC", Optional: true, Path: pathAny},
 		{Label: "Entry for the keys", Value: u.KeepassEntry,
 			Hint: "its password is the passphrase of the keys, e.g. tufpub/updates", Optional: true},
 		{Label: "Entry for the API token", Value: u.KeepassToken,
 			Hint: "its password is the Forgejo API token, e.g. tufpub/forgejo", Optional: true},
+		{Label: "Entry for the transfer", Value: u.KeepassDeploy,
+			Hint: "login of the update host: user name, URL ssh://host/path or sftp://…, password or key", Optional: true},
 		{Section: "Keys in a directory, if not in KeePassXC", Label: "Keys directory", Value: u.Keys,
 			Hint: "directory with the key files; empty if they are in KeePassXC only", Optional: true, Path: pathDir},
 		{Section: "Forgejo API token, if not from KeePassXC", Label: "API token", Value: token, Secret: true,
@@ -444,6 +446,26 @@ func uiCommands(s uiState) []uiAction {
 			Key: "renew", Label: "Renew snapshot and timestamp",
 			Hint: "sign both again, for example before the snapshot expires",
 			Args: func([]uiField, string) []string { return []string{"renew"} },
+		},
+		{
+			Key: "deploy", Label: "Transfer to the update host",
+			Hint: "check every file against the signed metadata, then transfer with scripts/deploy.sh",
+			Fields: func(uiState) []uiField {
+				return []uiField{
+					{Label: "Metadata only", Toggle: true, Hint: "transfer metadata/ alone, as after renewing"},
+					{Label: "Dry run", Toggle: true, Hint: "show what would be transferred"},
+				}
+			},
+			Args: func(f []uiField, _ string) []string {
+				a := []string{"deploy"}
+				if f[0].On {
+					a = append(a, "-metadata-only")
+				}
+				if f[1].On {
+					a = append(a, "-dry-run")
+				}
+				return a
+			},
 		},
 		{
 			Key: "list", Label: "Published files",
@@ -619,8 +641,8 @@ func (m uiModel) formKey(key, text string) (tea.Model, tea.Cmd) {
 			if m.action.Key == "switch" {
 				// a repository opened before brings its key settings along
 				known := m.known[m.suggest]
-				m.fields[1].Value, m.fields[2].Value, m.fields[3].Value, m.fields[4].Value = known.KeepassDB, known.KeepassEntry, known.KeepassToken, known.Keys
-				m.fields[5].Value = "" // a token belongs to one server: not carried over
+				m.fields[1].Value, m.fields[2].Value, m.fields[3].Value, m.fields[4].Value, m.fields[5].Value = known.KeepassDB, known.KeepassEntry, known.KeepassToken, known.KeepassDeploy, known.Keys
+				m.fields[6].Value = "" // a token belongs to one server: not carried over
 			}
 		} else {
 			m.focus, m.suggest = (m.focus+1)%len(m.fields), -1
@@ -851,6 +873,12 @@ func (m uiModel) viewState() string {
 	default:
 		line("API token", m.styles.warn.Render("not set (s sets it; publishing a release needs it)"))
 	}
+	switch {
+	case m.set.KeepassDeploy != "" && m.set.KeepassDB != "":
+		line("Transfer", "KeePassXC entry "+m.set.KeepassDeploy)
+	case fileExists(filepath.Join(m.repo.Dir, ".deploy.env")) || os.Getenv("DEPLOY_TARGET") != "":
+		line("Transfer", ".deploy.env or the environment")
+	}
 	b.WriteString("\n")
 
 	switch {
@@ -884,11 +912,12 @@ func (m uiModel) viewState() string {
 // remembers them per directory in <user config>/tufpub/repositories.json:
 // paths and the name of an entry, never a key or a passphrase.
 type uiSettings struct {
-	Dir          string `json:"dir"`
-	Keys         string `json:"keys,omitempty"`
-	KeepassDB    string `json:"keepass_db,omitempty"`
-	KeepassEntry string `json:"keepass_entry,omitempty"`
-	KeepassToken string `json:"keepass_token,omitempty"` // entry with the Forgejo API token
+	Dir           string `json:"dir"`
+	Keys          string `json:"keys,omitempty"`
+	KeepassDB     string `json:"keepass_db,omitempty"`
+	KeepassEntry  string `json:"keepass_entry,omitempty"`
+	KeepassToken  string `json:"keepass_token,omitempty"`  // entry with the Forgejo API token
+	KeepassDeploy string `json:"keepass_deploy,omitempty"` // entry with target and login of the update host
 }
 
 // options are handed to every command. All of them are always given, empty
@@ -896,7 +925,7 @@ type uiSettings struct {
 // back to the environment variables of the one the menu was started in.
 func (u uiSettings) options() []string {
 	return []string{"-repo", u.Dir, "-keys", u.Keys, "-keepass-db", u.KeepassDB, "-keepass-entry", u.KeepassEntry,
-		"-keepass-token", u.KeepassToken}
+		"-keepass-token", u.KeepassToken, "-keepass-deploy", u.KeepassDeploy}
 }
 
 func (u uiSettings) keysLabel() string {
@@ -910,6 +939,11 @@ func (u uiSettings) keysLabel() string {
 		return "KeePassXC entry " + u.KeepassEntry
 	}
 	return "not set (s sets them; signing needs them)"
+}
+
+func fileExists(file string) bool {
+	st, err := os.Stat(file)
+	return err == nil && !st.IsDir()
 }
 
 func expandHome(p string) string {
@@ -969,12 +1003,12 @@ func (m *uiModel) open(u uiSettings) {
 // option or the environment win; without any, those remembered for the
 // directory are used.
 func runUI(dir string) error {
-	u := uiSettings{Dir: dir, Keys: keysDir, KeepassDB: kpDB, KeepassEntry: kpEntry, KeepassToken: kpToken}
+	u := uiSettings{Dir: dir, Keys: keysDir, KeepassDB: kpDB, KeepassEntry: kpEntry, KeepassToken: kpToken, KeepassDeploy: kpDeploy}
 	if abs, err := filepath.Abs(dir); err == nil {
 		u.Dir = abs
 	}
 	m := uiModel{known: loadSettings(settingsFile()), styles: newStyles(os.Getenv("TUFPUB_THEME"))}
-	if u.Keys == "" && u.KeepassDB == "" && u.KeepassEntry == "" && u.KeepassToken == "" {
+	if u.Keys == "" && u.KeepassDB == "" && u.KeepassEntry == "" && u.KeepassToken == "" && u.KeepassDeploy == "" {
 		for _, k := range m.known {
 			if k.Dir == u.Dir {
 				u = k

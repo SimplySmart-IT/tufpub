@@ -91,7 +91,7 @@ the repository: commit it.
 the last one first: `Enter` on one of them opens it with the settings remembered for it. Two more lines lead to a
 dialog: "Open another directory" for a repository that is not in the list yet, and "Keys, KeePassXC and API token
 of the open repository" to change its settings: the keys directory, the KeePassXC database with the entries for
-the keys and for the API token, and, for a token that is not kept in KeePassXC, a field to type it. A typed token
+the keys, for the API token and for the transfer to the update host, and, for a token that is not kept in KeePassXC, a field to type it. A typed token
 is kept in the memory of the menu until you leave it or open another repository, and handed to the commands
 through their environment; it is never written to a file and never shown. The menu remembers the settings per
 directory in `~/.config/tufpub/repositories.json` (paths and the name of the entry, never a key or a
@@ -470,6 +470,49 @@ after the first release, with that old file as `-file`.
 Do not edit `changelog.xml` below `<repo>/targets` in place: it is signed, and a file that differs from the signed
 one is refused by the next command.
 
+### Transferring to the update host
+
+`tufpub deploy` (in the menu: "Transfer to the update host") runs `scripts/deploy.sh` of the repository, which
+checks every file against the signed metadata and transfers it with rsync or SFTP. `-dry-run` shows what would be
+transferred, `-metadata-only` transfers `metadata/` alone. Without further settings the script reads target and
+method from its `.deploy.env`, as it does when called by hand.
+
+**Target and login in KeePassXC.** `-keepass-deploy <entry>` (or `$TUFPUB_KEEPASS_DEPLOY_ENTRY`, in the menu
+"Entry for the transfer") names an entry of the database given with `-keepass-db` that describes the update host:
+
+| Field of the entry | Content |
+|---|---|
+| User name | the user of the login |
+| URL | `ssh://host[:port]/path/to/docroot` to transfer with rsync, `sftp://host[:port]/path/to/docroot` for SFTP, or `host:/path` (method as in `.deploy.env`, else rsync) |
+| Attachment `ssh_key` | a private SSH key, if the host accepts one (recommended) |
+| Password | with `ssh_key`: the passphrase of that key. Without: the password of the login, for hosts that offer user name and password only |
+| Attachment `known_hosts` | the host key of the update host, e.g. the output of `ssh-keyscan -p <port> <host>`, compared with the fingerprint your hoster publishes |
+
+With neither key nor password in the entry, the keys of your SSH agent or `~/.ssh` are used.
+
+```bash
+ssh-keygen -t ed25519 -f deploy_key -C "updates deployment"     # asks for a passphrase: the one of the entry
+ssh-keyscan -p 22 updates.example.org > known_hosts             # compare before you trust it
+keepassxc-cli attachment-import ~/Passwords.kdbx tufpub/update-host ssh_key deploy_key
+keepassxc-cli attachment-import ~/Passwords.kdbx tufpub/update-host known_hosts known_hosts
+```
+
+Put `deploy_key.pub` into `~/.ssh/authorized_keys` of the user on the host, then delete `deploy_key` on your
+machine: the copy in the database is the one that is used.
+
+What happens during a transfer:
+
+- The master password is asked once. Key, host key and an SSH configuration are written to a directory in memory
+  (`/dev/shm`) that only you can read, and removed when the transfer ends, also after `Ctrl+C`.
+- `ssh` asks `tufpub` for the passphrase or password over a socket in that directory. Neither appears in a command
+  line, in the environment or in a file.
+- A host whose key is not known is refused; nobody is asked to accept one during a transfer. Without the
+  attachment `known_hosts`, the host has to be in your own `~/.ssh/known_hosts`: connect once by hand.
+- A password is tried once per connection. Your own `~/.ssh/config` is not read for this transfer.
+
+A key is the better choice where the host offers it: it cannot be guessed, and the host can restrict it to one
+directory or command. The password login is meant for hosts that offer nothing else.
+
 ### Replacing root keys
 
 A client that trusts root version N accepts version N+1 only if it is signed
@@ -513,10 +556,13 @@ scripts/docker.sh --build       # build the image again after an update of the s
   KeePassXC database, the keys directory, and what the menu remembers from earlier (repositories, their keys
   directories and databases). A directory the menu should switch to for the first time has to be named in
   `TUFPUB_DOCKER_MOUNTS` (several separated by `:`), or start `tufpub` in it once.
-- `FORGEJO_TOKEN`, `TUFPUB_KEYS`, the `TUFPUB_KEEPASS_*` variables and `TUFPUB_THEME` are handed on. Their values
-  do not appear in a command line.
+- `FORGEJO_TOKEN`, `TUFPUB_KEYS`, the `TUFPUB_KEEPASS_*` variables, `TUFPUB_THEME` and the `DEPLOY_*` settings
+  of a transfer are handed on. Their values do not appear in a command line.
+- For `tufpub deploy` the image brings `ssh`, `rsync` and `sftp`. Your `~/.ssh` is mounted read-only and a
+  running SSH agent is passed on, for transfers that do not take their login from KeePassXC.
+- `TUFPUB_DOCKER_ARGS` adds options to `docker run`, for example `--network <name>`.
 - The container runs as you, so files it writes belong to you, and it is removed when the command ends.
-- The image is about 600 MB, because the KeePassXC package brings its window libraries along.
+- The image is about 650 MB, because the KeePassXC package brings its window libraries along.
 
 A scheduled job that only signs the timestamp does not need the container: it builds the binary as below.
 

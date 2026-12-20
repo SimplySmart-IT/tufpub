@@ -70,6 +70,19 @@ if [ -f "$config/repositories.json" ]; then
 	done < <(sed -n 's/^ *"\(dir\|keys\|keepass_db\)": "\(.*\)",\{0,1\}$/\1=\2/p' "$config/repositories.json")
 fi
 
+# ssh, used by "tufpub deploy", insists on an account for the user it runs as and looks for
+# ~/.ssh in the home directory of that account. Both are given at their own paths, read-only.
+passwd="$config/passwd"
+printf 'root:x:0:0:root:/root:/bin/sh\n%s:x:%s:%s::%s:/bin/sh\n' "$(id -un)" "$(id -u)" "$(id -g)" "$HOME" >"$passwd"
+ssh=(-v "$passwd:/etc/passwd:ro")
+[ ! -d "$HOME/.ssh" ] || ssh+=(-v "$HOME/.ssh:$HOME/.ssh:ro")
+if [ -S "${SSH_AUTH_SOCK:-}" ]; then
+	ssh+=(-v "$SSH_AUTH_SOCK:$SSH_AUTH_SOCK" -e SSH_AUTH_SOCK)
+fi
+
+# further options for "docker run", e.g. "--network name" for an update host that is a container
+read -r -a more <<<"${TUFPUB_DOCKER_ARGS:-}"
+
 tty=()
 [ -t 0 ] && [ -t 1 ] && tty=(-it)
 
@@ -78,7 +91,8 @@ exec docker run --rm "${tty[@]}" \
 	--user "$(id -u):$(id -g)" \
 	-e HOME=/tmp/home -e XDG_CONFIG_HOME=/tmp/home/.config \
 	-v "$config:/tmp/home/.config/tufpub" \
-	"${mounts[@]}" -w "$PWD" \
+	"${mounts[@]}" "${ssh[@]}" "${more[@]}" -w "$PWD" \
 	-e FORGEJO_TOKEN -e TUFPUB_KEYS -e TUFPUB_KEEPASS_DB -e TUFPUB_KEEPASS_ENTRY \
-	-e TUFPUB_KEEPASS_TOKEN_ENTRY -e TUFPUB_KEEPASS_OPTIONS -e TUFPUB_THEME \
+	-e TUFPUB_KEEPASS_TOKEN_ENTRY -e TUFPUB_KEEPASS_DEPLOY_ENTRY -e TUFPUB_KEEPASS_OPTIONS -e TUFPUB_THEME \
+	-e DEPLOY_TARGET -e DEPLOY_METHOD -e DEPLOY_SSH -e FORGEJO_HOST \
 	"$IMAGE" "$@"

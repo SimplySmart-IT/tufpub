@@ -175,6 +175,33 @@ func (c *Client) Password(entry string) ([]byte, error) {
 	return p, nil
 }
 
+// Fields returns the named fields of an entry (UserName, URL, Password, ...),
+// in the order asked for; a field without a value is the empty string.
+func (c *Client) Fields(entry string, names ...string) ([]string, error) {
+	flags := []string{"--show-protected"}
+	for _, n := range names {
+		flags = append(flags, "--attributes", n)
+	}
+	out, err := c.call("show", flags, entry)
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n"), "\n")
+	if len(lines) != len(names) {
+		return nil, fmt.Errorf("the KeePassXC entry %s gave %d values for %d fields (a field with a line break?)", entry, len(lines), len(names))
+	}
+	return lines, nil
+}
+
+// AttachmentOf returns one attachment of any entry, and whether it exists.
+func (c *Client) AttachmentOf(entry, name string) ([]byte, bool, error) {
+	out, err := c.call("attachment-export", []string{"--stdout"}, entry, name)
+	if err != nil && strings.Contains(err.Error(), "Could not find attachment") {
+		return nil, false, nil
+	}
+	return out, err == nil, err
+}
+
 // Attachment returns the content of one attachment of the entry.
 func (c *Client) Attachment(name string) ([]byte, error) {
 	return c.call("attachment-export", []string{"--stdout"}, c.Entry, name)
