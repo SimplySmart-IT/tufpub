@@ -246,6 +246,16 @@ These come from tests against php-tuf 1.0.3, not from the TUF specification:
 - `consistent_snapshot` is always true, keys are ed25519, expiry times have
   whole seconds.
 
+## Building
+
+```sh
+scripts/build.sh          # bin/tufpub-<os>-<arch> for this machine
+scripts/build.sh --all    # linux and darwin, amd64 and arm64
+```
+
+The script uses a local Go (1.27 or newer) if there is one, else the `golang` Docker image, so Go does not have to
+be installed. `tufpub version` prints the version the binary was built from.
+
 ## Tests
 
 ```bash

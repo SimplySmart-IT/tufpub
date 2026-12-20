@@ -2,5 +2,6 @@
 *.key
 # build output and test work directories
 /tufpub
+/bin/
 work.*/
 vendor/

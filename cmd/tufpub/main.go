@@ -21,6 +21,9 @@ import (
 	"tufpub/internal/tuf"
 )
 
+// Version is set by scripts/build.sh (git describe).
+var Version = "dev"
+
 const usage = `tufpub - TUF metadata for Joomla extension updates (proof of concept)
 
 Usage: tufpub <command> [options]
@@ -37,6 +40,7 @@ Usage: tufpub <command> [options]
   timestamp           sign timestamp.json (also used for the daily refresh)
   list                list the paths in the newest targets metadata
   status              show version and expiry of every role; exit 1 if something needs attention
+  version             print the version of this program
 
 Run "tufpub <command> -h" for the options of a command.
 Private keys are read from a file, or from standard input when the path is "-".
@@ -236,6 +240,9 @@ func main() {
 	dir := fs.String("repo", ".", "repository directory (contains metadata/)")
 
 	switch cmd {
+	case "version", "-version", "--version":
+		fmt.Println("tufpub", Version)
+
 	case "keygen":
 		fail(fs.Parse(args))
 		if fs.NArg() != 1 {
