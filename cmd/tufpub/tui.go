@@ -2,10 +2,9 @@ package main
 
 // Terminal menu, started by "tufpub" without a command (or "tufpub ui").
 //
-// The menu shows the state of the repository and collects the few values a
-// command needs. It signs nothing itself: every action hands the terminal to
-// the same command a script would call, so passphrases, summaries and
-// confirmations are exactly those of the command line.
+// It shows the state of the repository and collects the values a command
+// needs. It signs nothing itself: every action runs the command a script would
+// call, with the same questions and confirmations.
 
 import (
 	"encoding/json"
@@ -158,10 +157,9 @@ func (s uiState) extensions() []string {
 	return out
 }
 
-// expiryNote describes how long a role is still valid and how urgent that is:
-// 0 fine, 1 soon, 2 expired. "Soon" is the last fifth of the role's lifetime of
-// days days, so a role signed for a week warns earlier than one signed for a year
-// would in proportion, and a freshly signed role never warns.
+// expiryNote says how long a role is still valid and how urgent that is: 0
+// fine, 1 soon, 2 expired. "Soon" is the last fifth of the role's lifetime of
+// days days, so a freshly signed role never warns.
 func expiryNote(s tuf.RoleStatus, days int, now time.Time) (string, int) {
 	left := s.Expires.Sub(now)
 	soon := time.Duration(days) * 24 * time.Hour / 5
@@ -192,9 +190,9 @@ const (
 	pathDir
 )
 
-// completePath completes the last part of a path the way a shell does on Tab:
-// to the only match, or as far as all matches agree. It returns the new value
-// and, if several entries match, their names to show. "~/" stays as typed.
+// completePath completes the last part of a path as a shell does on Tab. It
+// returns the new value and, if several entries match, their names. "~/" stays
+// as typed.
 func completePath(value string, dirsOnly bool) (string, []string) {
 	cut := strings.LastIndex(value, "/") + 1
 	dir, base := value[:cut], value[cut:]
@@ -976,8 +974,8 @@ func (m uiModel) viewDialog() string {
 
 	switch m.screen {
 	case uiForm:
-		// Every field has the same shape, active or not: its label, and below it its
-		// value. Only the highlight moves, so nothing jumps when the field changes.
+		// Every field has the same shape, active or not, so nothing jumps when
+		// the highlight moves.
 		width := max(40, min(m.width-8, 78)) - 6 // the room inside the box
 		var lines []string
 		from, to := 0, 0 // the lines of the active field
@@ -1247,9 +1245,9 @@ type uiSettings struct {
 	KeepassDeploy string `json:"keepass_deploy,omitempty"` // entry with target and login of the update host
 }
 
-// options are handed to every command. All of them are always given, empty
-// ones too, so that a command started for another repository does not fall
-// back to the environment variables of the one the menu was started in.
+// options are handed to every command, empty ones too, so that a command for
+// another repository does not fall back to the environment of the one the menu
+// was started in.
 func (u uiSettings) options() []string {
 	return []string{"-repo", u.Dir, "-keys", u.Keys, "-keepass-db", u.KeepassDB, "-keepass-entry", u.KeepassEntry,
 		"-keepass-token", u.KeepassToken, "-keepass-deploy", u.KeepassDeploy}

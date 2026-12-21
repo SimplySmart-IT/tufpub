@@ -60,10 +60,9 @@ func loadLimits(dir string) {
 	minPassphrase, minMaster = cfg.MinPassphrase, cfg.MinMasterPassword
 }
 
-// newMasterPassword asks twice for the master password of a new database.
-// Its default minimum is lower than for key files, because many people have a
-// master password they know by heart; below the length asked for key files a
-// note is printed.
+// newMasterPassword asks twice for the master password of a new database. Its
+// minimum is lower than for key files, because many people know theirs by
+// heart; below the key file length a note is printed.
 func newMasterPassword(db string) []byte {
 	p := newSecret("master password", "the new KeePassXC database "+db, minMaster)
 	if utf8.RuneCount(p) < tuf.MinPassphrase {

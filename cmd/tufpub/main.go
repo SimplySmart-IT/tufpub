@@ -193,9 +193,8 @@ func haveKey(path string) bool {
 // a passphrase are opened without asking again.
 var passphrases [][]byte
 
-// privKey loads a private key: from a file, from standard input ("-") or
-// from KeePassXC. The passphrase of an encrypted key is taken from KeePassXC
-// if that is configured, else asked on the terminal.
+// privKey loads a private key from a file, standard input ("-") or KeePassXC.
+// The passphrase comes from KeePassXC if configured, else from the terminal.
 func privKey(path string) ed25519.PrivateKey {
 	if path == "" {
 		fail(fmt.Errorf("option -key or -keys is required, or a KeePassXC entry that holds the keys"))
@@ -241,10 +240,9 @@ func privKey(path string) ed25519.PrivateKey {
 	return k
 }
 
-// finish signs snapshot and timestamp after the targets were signed, if
-// -keys names where their keys are, and prints what was signed and written.
-// extra are further rows of the "Signed" block, files the changes below
-// <repo>/targets as pairs of what happened and the path.
+// finish signs snapshot and timestamp after the targets, if -keys names their
+// keys, and prints the overview. extra are further rows of the "Signed" block;
+// files are pairs of what happened and the path below <repo>/targets.
 func finish(r tuf.Repo, extra, files [][2]string) {
 	roles := []string{tuf.Targets}
 	snapshot, timestamp := keyFor(tuf.Snapshot, ""), keyFor(tuf.Timestamp, "")
@@ -436,10 +434,9 @@ func signTargets(r tuf.Repo, u tuf.TargetsUpdate, retention, key string, days in
 	finish(r, [][2]string{{"Retention", u.Retention}}, files)
 }
 
-// updateSources changes <repo>/sources.json, the unsigned note of where each
-// archive came from. A deployment uses it to download archives that are not
-// stored in the repository; what it downloads is checked against the signed
-// hash, so the file needs no signature of its own.
+// updateSources changes <repo>/sources.json, the note of where each archive
+// came from. It needs no signature: a transfer keeps a download only if it
+// matches the signed hash.
 func updateSources(r tuf.Repo, change func(map[string]forgejo.Source)) {
 	file := filepath.Join(r.Dir, "sources.json")
 	m := map[string]forgejo.Source{}

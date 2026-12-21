@@ -1,10 +1,8 @@
 package main
 
-// Commands of the menu run inside it: each one gets a pseudo-terminal of its
-// own, its output is shown in a pane, and what is typed goes to it. The
-// command still asks its questions itself (passphrase, master password, the
-// confirmation of a release), so they are the ones of the command line; only
-// the screen is no longer handed over and taken back.
+// Commands of the menu run inside it, each on a pseudo-terminal of its own,
+// with the output in a pane. The command asks its own questions (passphrase,
+// master password, confirmation), so they are those of the command line.
 
 import (
 	"errors"

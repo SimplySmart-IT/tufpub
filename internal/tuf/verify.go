@@ -73,10 +73,9 @@ func broken(file, format string, args ...any) error {
 	return &ChainError{File: file, Reason: fmt.Sprintf(format, args...)}
 }
 
-// CheckRoot, if set, is asked whether the root a repository starts from is
-// the one its user trusts: dir is the repository, sum the sha256 of its
-// metadata/1.root.json. Without it a repository is checked against itself
-// only, which somebody who can replace all of its files can satisfy.
+// CheckRoot, if set, decides whether the first root of a repository (dir; sum
+// is the sha256 of its metadata/1.root.json) is the one its user trusts.
+// Without it a repository is only checked against itself.
 var CheckRoot func(dir, sum string) error
 
 // signatures counts the signatures over signed that verify with a key root
@@ -211,13 +210,11 @@ func sameFile(want *metadata.MetaFiles, version int64, path string) bool {
 	return want.Length == have.Length && len(want.Hashes["sha256"]) > 0 && bytes.Equal(want.Hashes["sha256"], have.Hashes["sha256"])
 }
 
-// Verify checks the metadata of the repository the way a client would, from
-// the first root on: the chain of root versions, then targets, snapshot and
-// timestamp against the keys of the newest root. It returns an error naming
-// the file when a signature is missing or does not match its content, and
-// otherwise what it found. States a release passes through on the way are no
-// errors: a snapshot or timestamp that is one step behind, or a newest
-// version that waits for further signers.
+// Verify checks the metadata the way a client would: the chain of root
+// versions from the first on, then targets, snapshot and timestamp against the
+// keys of the newest root. A missing or wrong signature is an error naming the
+// file. States a release passes through are not: a snapshot or timestamp one
+// step behind, or a newest version waiting for further signers.
 func (r Repo) Verify() (Chain, error) {
 	var c Chain
 	roots, err := r.verifyRoots(&c)
@@ -246,9 +243,8 @@ func (r Repo) Verify() (Chain, error) {
 	}
 	root := roots[len(roots)-1]
 	// count returns the valid signatures of a role's metadata under the newest
-	// root. Metadata that only an earlier root version accepts is what a key
-	// replacement leaves behind until the role signs again: it counts as
-	// complete for what is built on it, and is noted in Resign.
+	// root. Metadata only an earlier root accepts is what a key replacement
+	// leaves behind: complete for what is built on it, and noted in Resign.
 	count := func(signed any, sigs []metadata.Signature, role string) (int, int, error) {
 		have, need, err := signatures(signed, sigs, root, role)
 		if err != nil || have >= need {

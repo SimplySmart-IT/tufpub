@@ -77,13 +77,11 @@ func parseChangelog(data []byte) ([]changelogEntry, error) {
 }
 
 // MergeChangelog adds the entries of incoming to the published changelog
-// (existing, may be nil) and returns the new document, newest version first,
-// with the versions that were added. The changelog is one continuous
-// document: entries of earlier versions stay, whatever the retention mode.
-// incoming must describe version release; other versions in it are added
-// only if they are not published yet, which allows seeding the history with
-// the first release. <element> and <type> of new entries are set from the
-// manifest.
+// (existing, may be nil) and returns the new document, newest first, with the
+// versions added. Entries of earlier versions always stay. incoming must
+// describe version release; its other versions are added only if not published
+// yet, which seeds the history with the first release. <element> and <type> of
+// new entries come from the manifest.
 func MergeChangelog(existing, incoming []byte, m Manifest) ([]byte, []string, error) {
 	var entries []changelogEntry
 	var err error
@@ -143,10 +141,9 @@ type ChangelogChange struct {
 }
 
 // ReviseChangelog replaces the published changelog (existing, may be nil) by
-// an edited one and reports what changes, newest version first. Every entry
-// gets element and typ. With keepPublished, entries of versions that are
-// published already stay as they are and only missing versions are taken
-// from edited: that adds older history without touching anything else.
+// an edited one and reports what changes, newest first. Every entry gets
+// element and typ. With keepPublished only versions missing so far are taken
+// from edited.
 func ReviseChangelog(existing, edited []byte, element, typ string, keepPublished bool) ([]byte, []ChangelogChange, error) {
 	var old []changelogEntry
 	var err error

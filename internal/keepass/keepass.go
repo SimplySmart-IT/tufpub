@@ -80,9 +80,9 @@ func (c *Client) Missing() bool {
 	return errors.Is(err, os.ErrNotExist)
 }
 
-// CreateDatabase creates the database file, protected by a master password
-// alone, and uses that password for the calls that follow. The directory is
-// created if needed, readable by the owner only.
+// CreateDatabase creates the database file, protected by a master password,
+// and uses that password for the calls that follow. Its directory is created
+// readable by the owner only.
 func (c *Client) CreateDatabase(master []byte) error {
 	if !c.Missing() {
 		return fmt.Errorf("%s exists already", c.DB)

@@ -35,9 +35,8 @@ func TargetPlatform(prefixes []string) string {
 
 // Derive returns the function that regenerates the updates.xml of every
 // extension directory from the targets about to be signed. Archived versions
-// are not offered as updates. A directory whose last version was removed gets
-// an empty updates.xml, so that sites stop being offered the withdrawn one.
-// An updates.xml that was added by hand is never touched.
+// are not offered. A directory whose last version was removed gets an empty
+// updates.xml; one added by hand is never touched.
 func Derive(baseURL string) func([]tuf.TargetInfo) ([]tuf.Target, error) {
 	return func(infos []tuf.TargetInfo) ([]tuf.Target, error) {
 		byDir := map[string][]tuf.TargetInfo{}

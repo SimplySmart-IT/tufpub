@@ -12,9 +12,8 @@ import (
 	"tufpub/internal/tuf"
 )
 
-// rootEnv names the variable that gives the sha256 of the first root version
-// a repository has to start from. A workflow sets it, because it has no
-// memory of earlier runs.
+// rootEnv gives the sha256 of the first root a repository has to start from. A
+// workflow sets it: it has no memory of earlier runs.
 const rootEnv = "TUFPUB_ROOT_SHA256"
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -23,10 +22,9 @@ var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // for the menu, which shows the root in its panel instead.
 var quietTrust bool
 
-// rootsFile is where the trusted first root of every repository this machine
-// has worked with is remembered: <user config>/tufpub/roots.json, a list of
-// directory and sha256. It lies outside the repositories on purpose: who can
-// write to a repository cannot change what it is checked against.
+// rootsFile holds the trusted first root of every repository this machine has
+// worked with (directory and sha256). It lies outside the repositories: who
+// can write to one cannot change what it is checked against.
 func rootsFile() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
@@ -87,8 +85,7 @@ func repoKey(dir string) string {
 	return abs
 }
 
-// strictTrust reports a run that must not decide by itself which root to
-// trust: a workflow. There the hash has to be given.
+// strictTrust reports a run that must not choose the root itself: a workflow.
 func strictTrust() bool {
 	return os.Getenv("CI") != "" || os.Getenv("TUFPUB_STRICT") != ""
 }

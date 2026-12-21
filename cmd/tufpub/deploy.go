@@ -12,8 +12,7 @@ import (
 	"strings"
 )
 
-// Names of the attachments and of the settings in the notes of the KeePassXC entry
-// for the transfer.
+// Attachments and note settings of the KeePassXC entry for the transfer.
 const (
 	deployKeyFile   = "ssh_key"     // private SSH key; the password of the entry is its passphrase
 	deployHostsFile = "known_hosts" // host key(s) of the update host
@@ -178,18 +177,17 @@ func rcloneRemote(name string, t deployTarget, s remoteSecrets) string {
 	case s.Password != "":
 		set("pass", s.Password)
 	}
-	// no commands on the host: rclone would otherwise look for a shell there
-	// and note what it found in this file
+	// no commands on the host: rclone would look for a shell and note it in
+	// this file
 	set("shell_type", "none")
 	set("md5sum_command", "none")
 	set("sha1sum_command", "none")
 	return b.String() + "\n"
 }
 
-// obscure turns a password into the form rclone expects in its
-// configuration. That form hides it from a glance and is no encryption; the
-// file it goes to lies in memory and is removed after the transfer. The
-// password reaches rclone on its standard input, not on a command line.
+// obscure returns a password in the form rclone's configuration expects:
+// hidden from a glance, not encrypted. It reaches rclone on standard input,
+// not on a command line.
 func obscure(secret []byte) (string, error) {
 	cmd := exec.Command("rclone", "obscure", "-")
 	cmd.Stdin = bytes.NewReader(secret)
@@ -216,9 +214,8 @@ func entrySettings(notes string) map[string]string {
 	return settings
 }
 
-// deployRemote reads one entry and returns its remote for the rclone
-// configuration and the destination to hand to the script. Key and host keys
-// are written into dir.
+// deployRemote reads one entry: its remote for the rclone configuration and
+// the destination. Key and host keys are written into dir.
 func deployRemote(entry, name, dir string) (config, destination, downloads string, target deployTarget, how string, err error) {
 	db := keepassDB()
 	fields, err := db.Fields(entry, "UserName", "URL", "Password")
@@ -323,10 +320,9 @@ type transferSettings struct {
 	Token        string // read token for those downloads
 }
 
-// deployFromKeepass reads the KeePassXC entry for the transfer, and the
-// entry for the ZIP files if it names one, and writes what rclone needs into
-// a directory in memory: its configuration, the keys and the host keys. It
-// returns the settings and a function that removes the directory again.
+// deployFromKeepass reads the entry for the transfer, and the one for the ZIP
+// files if it names one, and writes rclone's configuration, keys and host keys
+// into a directory in memory. done removes it.
 func deployFromKeepass(entry string) (set transferSettings, done func(), err error) {
 	if kpDB == "" {
 		return set, nil, fmt.Errorf("-keepass-deploy needs the database it is in (-keepass-db)")
