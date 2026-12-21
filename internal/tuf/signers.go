@@ -67,6 +67,9 @@ func (r Repo) TargetsSigners() (TargetsSigners, error) {
 // targets version without changing what is signed. The file changes, so the
 // snapshot, which records its hash, has to be written again afterwards.
 func (r Repo) SignTargets(priv ed25519.PrivateKey) (TargetsSigners, error) {
+	if _, err := r.verified(true); err != nil {
+		return TargetsSigners{}, err
+	}
 	if err := r.authorize(Targets, priv); err != nil {
 		return TargetsSigners{}, err
 	}

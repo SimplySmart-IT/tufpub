@@ -295,7 +295,7 @@ func TestMenuGroups(t *testing.T) {
 		t.Errorf("empty directory: %s", got)
 	}
 	one := uiState{initialised: true}
-	if got := keys(one); got != "Release:publish Release:cosign Release:deploy Maintenance:renew Maintenance:changelog Maintenance:withdraw Maintenance:list Setup:switch Setup:config" {
+	if got := keys(one); got != "Release:publish Release:cosign Release:deploy Maintenance:renew Maintenance:changelog Maintenance:withdraw Maintenance:verify Maintenance:list Setup:switch Setup:config" {
 		t.Errorf("one signer: %s", got)
 	}
 	two := uiState{initialised: true, signers: tuf.TargetsSigners{Version: 4, Signed: []string{"a"}, Trusted: []string{"a", "b"}}}

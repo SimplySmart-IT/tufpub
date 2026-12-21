@@ -55,6 +55,7 @@ Usage: tufpub                    menu on the terminal (same as "tufpub ui")
   snapshot            sign the next snapshot version
   timestamp           sign timestamp.json (also used for the daily refresh)
   list                list the published files: archives, updates.xml and changelog.xml
+  verify              check every signature from the first root on, as a client would; exit 1 if one fails
   status              show version and expiry of every role; exit 1 if something needs attention
   version             print the version of this program
 
@@ -285,6 +286,21 @@ func printSigned(r tuf.Repo, roles []string, extra, files [][2]string, next stri
 		fmt.Println("\nFiles in targets/")
 		for _, f := range files {
 			fmt.Printf("  %-11s %s\n", f[0], f[1])
+		}
+	}
+	// everything the new targets version changes, also outside the extension that was worked on
+	if ch, err := r.TargetsChange(); err == nil && len(roles) > 0 && roles[0] == tuf.Targets && ch.Version > 0 {
+		fmt.Printf("\nSigned list of files, version %d compared with version %d\n", ch.Version, ch.Version-1)
+		if len(ch.Added)+len(ch.Changed)+len(ch.Removed) == 0 {
+			fmt.Println("  no file added, changed or removed")
+		}
+		for _, group := range []struct {
+			label string
+			paths []string
+		}{{"Added", ch.Added}, {"Changed", ch.Changed}, {"Removed", ch.Removed}} {
+			for _, p := range group.paths {
+				fmt.Printf("  %-11s %s\n", group.label, p)
+			}
 		}
 	}
 	fmt.Println("\nNext")
@@ -589,6 +605,7 @@ func run(cmd string, args []string) {
 	fs.StringVar(&kpEntry, "keepass-entry", kpEntry,
 		"entry in that database: its password is the passphrase; without -keys the keys are read from its attachments <role>.key (default: $TUFPUB_KEEPASS_ENTRY)")
 
+	tuf.CheckRoot = checkRoot
 	switch cmd {
 	case "version", "-version", "--version":
 		fmt.Println("tufpub", Version)
@@ -1249,16 +1266,36 @@ Back up the directory and the passphrase in different places.
 		fail(err)
 		printRoot(st)
 
+	case "verify":
+		publishable := fs.Bool("publishable", false, "also fail when the repository is not complete: a role is missing, lacks signatures or is a step behind")
+		trust := fs.Bool("trust-root", false, "replace the root this machine remembers for the repository by the one it has now; asks for a confirmation")
+		sum := fs.String("root-sha256", "", "sha256 of metadata/1.root.json the repository has to start from (default: $"+rootEnv+", else what this machine remembers)")
+		fail(fs.Parse(args))
+		if *sum != "" {
+			fail(os.Setenv(rootEnv, *sum))
+		}
+		if *trust {
+			trustRoot(tuf.Repo{Dir: *dir})
+			return
+		}
+		runVerify(tuf.Repo{Dir: *dir}, *publishable)
+
 	case "status":
 		warn := fs.Int("warn-days", 0, "also fail when a role expires within this many days")
 		fail(fs.Parse(args))
 		r := tuf.Repo{Dir: *dir}
+		chain, verr := r.Verify()
+		if verr != nil {
+			// what the files say is still shown below, but none of it can be relied on
+			fmt.Println("SIGNATURES DO NOT VERIFY: " + verr.Error())
+			tuf.CheckRoot = nil
+		}
 		rootSt, err := r.RootStatus()
 		fail(err)
 		printRoot(rootSt)
 		roles, err := r.Status()
 		fail(err)
-		ok := rootSt.Complete() && len(roles) == len(tuf.Roles)
+		ok := verr == nil && rootSt.Complete() && len(roles) == len(tuf.Roles)
 		now := time.Now()
 		for _, s := range roles {
 			left := s.Expires.Sub(now)
@@ -1281,11 +1318,19 @@ Back up the directory and the passphrase in different places.
 		if len(roles) != len(tuf.Roles) {
 			fmt.Println("metadata is missing for at least one role")
 		}
+		if verr == nil {
+			fmt.Printf("signatures verify from the trusted root on (sha256 %s)\n", chain.RootSHA256)
+			if why := chain.Incomplete(); why != "" && len(roles) == len(tuf.Roles) {
+				fmt.Println("not ready to be published: " + why)
+				ok = false
+			}
+		}
 		if !ok {
 			os.Exit(1)
 		}
 
 	case "ui":
+		quietTrust = true
 		fail(fs.Parse(args))
 		if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
 			fail(fmt.Errorf("the menu needs a terminal; use a command instead (tufpub -h)"))

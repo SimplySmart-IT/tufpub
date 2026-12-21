@@ -81,6 +81,8 @@ type uiState struct {
 	paths       []string // all target paths
 	sources     []string // Forgejo repositories releases were published from
 	signers     tuf.TargetsSigners
+	chain       tuf.Chain
+	chainErr    error // a signature does not hold, or the root is not the trusted one
 	err         error
 }
 
@@ -93,6 +95,7 @@ func loadState(r tuf.Repo) uiState {
 		return s
 	}
 	s.sources = sourceRepos(r.Dir)
+	s.chain, s.chainErr = r.Verify()
 	root, err := r.RootStatus()
 	if err != nil {
 		s.err = err
@@ -277,7 +280,7 @@ var uiGroups = []struct {
 	Keys []string
 }{
 	{groupRelease, []string{"publish", "cosign", "deploy"}},
-	{groupUpkeep, []string{"renew", "changelog", "withdraw", "list"}},
+	{groupUpkeep, []string{"renew", "changelog", "withdraw", "verify", "list"}},
 	{groupSetup, []string{"switch", "setup", "config"}},
 }
 
@@ -597,6 +600,11 @@ func uiCommands(s uiState) []uiAction {
 				}
 				return a
 			},
+		},
+		{
+			Key: "verify", Label: "Check the signatures",
+			Hint: "every signature from the first root on, the way a Joomla site checks them",
+			Args: func([]uiField, string) []string { return []string{"verify"} },
 		},
 		{
 			Key: "list", Label: "Published files",
@@ -1195,6 +1203,10 @@ func (m uiModel) viewState() string {
 	case !s.initialised:
 		b.WriteString(st.warn.Render("No metadata here yet.") + "\n")
 		return b.String()
+	}
+	if s.chainErr != nil {
+		b.WriteString(st.bad.Render("The signatures do not verify, nothing can be signed or transferred:") + "\n")
+		b.WriteString(st.bad.Render(s.chainErr.Error()) + "\n")
 	}
 	if !s.rootOK {
 		b.WriteString(st.bad.Render("The newest root version lacks signatures (tufpub status shows which).") + "\n")

@@ -319,6 +319,9 @@ func addTarget(targets map[string]*metadata.TargetFiles, t Target) error {
 // new version and what the retention mode changed.
 func (r Repo) UpdateTargets(u TargetsUpdate, priv ed25519.PrivateKey) (int64, RetentionResult, error) {
 	var none RetentionResult
+	if _, err := r.verified(false); err != nil {
+		return 0, none, err
+	}
 	if err := r.authorize(Targets, priv); err != nil {
 		return 0, none, err
 	}
@@ -412,6 +415,9 @@ func metaFile(version int64, path string) (*metadata.MetaFiles, error) {
 
 // WriteSnapshot writes the next snapshot version for the newest targets.
 func (r Repo) WriteSnapshot(priv ed25519.PrivateKey, days int) (int64, error) {
+	if _, err := r.verified(false); err != nil {
+		return 0, err
+	}
 	if err := r.authorize(Snapshot, priv); err != nil {
 		return 0, err
 	}
@@ -441,6 +447,9 @@ func (r Repo) WriteSnapshot(priv ed25519.PrivateKey, days int) (int64, error) {
 // WriteTimestamp writes timestamp.json for the newest snapshot. Its version
 // always increases, also when only the expiry is refreshed.
 func (r Repo) WriteTimestamp(priv ed25519.PrivateKey, days int) (int64, error) {
+	if _, err := r.verified(false); err != nil {
+		return 0, err
+	}
 	if err := r.authorize(Timestamp, priv); err != nil {
 		return 0, err
 	}

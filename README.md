@@ -33,7 +33,8 @@ on other systems are very welcome.
 | `snapshot` | sign the next snapshot version |
 | `timestamp` | sign `timestamp.json`; also the daily refresh |
 | `list` | list the target paths |
-| `status` | version and expiry of every role; exits 1 if root is incomplete, a role is missing or expired |
+| `verify` | check every signature from the first root on, the way a Joomla site does; see [What is checked before anything is signed](#what-is-checked-before-anything-is-signed) |
+| `status` | version and expiry of every role; exits 1 if a signature does not verify, root is incomplete, a role is missing, a step behind or expired |
 
 Private keys are read from a file, or from standard input with `-key -`.
 
@@ -126,6 +127,52 @@ get the settings of the repository shown, not those of the environment the menu 
 Keys: `↑`/`↓` choose, `Enter` run, `Esc` back, `e` settings of the repository, `s` repository and keys, `r` reload, `T` switch between the two
 color themes (it starts with `classic`, the blue-green one, and remembers what you choose; `TUFPUB_THEME=purple` or `classic` wins over that), `q` quit. The menu fills the
 terminal.
+
+### What is checked before anything is signed
+
+The metadata in the repository is not trusted because it lies there. Before a command signs anything, and
+before `status` reports, `tufpub` checks the files the way a Joomla site will:
+
+1. the root versions from `1.root.json` to the newest: each has to be signed by its own keys and by the keys of
+   the version before it;
+2. the newest targets, snapshot and timestamp against the keys the newest root names for them, with as many
+   signatures as it asks for;
+3. that the content of every file is still what was signed. A file that was edited afterwards, for example a
+   target added by hand, no longer matches its signature.
+
+If a check fails the command stops, names the file, and signs nothing. There is no option to skip this: the way
+out is to go back to the last state that verifies (`git log`, `git diff`, `git checkout`). Without the check,
+whoever can write to the repository could add an entry and wait for your next release to sign it.
+
+`tufpub verify` runs the same check on its own and changes nothing. With `-publishable` it also fails when the
+repository is not complete: a role is missing, waits for a further signer, or the snapshot or timestamp is a
+step behind the targets. In the menu it is "Check the signatures".
+
+After signing, `release`, `withdraw`, `changelog` and `targets` list under "Signed list of files" everything
+the new targets version adds, changes or removes compared with the one before, over all extensions and not only
+the one you worked on. Read it: it is exactly what you just put your signature under.
+
+**The trusted root.** All of this starts at `metadata/1.root.json`, and that file lies in the repository too.
+Somebody who can replace every file could put a complete repository made with other keys in its place, and it
+would verify in itself. So `tufpub` remembers, outside of the repository, which first root a repository has:
+
+- The first time it works with a repository on a machine it stores the sha256 of `1.root.json` in
+  `~/.config/tufpub/roots.json`, under the directory of the repository, and says so once. For a repository you
+  create with `setup` that is the root you just made. For one you cloned, compare the hash `tufpub verify`
+  prints with the one a person who already works with it sees.
+- From then on the repository is refused, for signing, `status` and `verify` alike, if `1.root.json` is another
+  file. New root versions (`root`, `root-sign`) do not change this hash: they add `2.root.json` and so on, and
+  are checked as a chain.
+- A workflow has no memory of earlier runs. It gets the hash from the variable `TUFPUB_ROOT_SHA256` (or
+  `verify -root-sha256`). Where `CI` is set, as on Forgejo and GitHub runners, `tufpub` never decides by itself
+  and stops when the variable is missing.
+- If you really start over with a new first root, or move the repository to another directory:
+  `tufpub verify -trust-root` shows the old and the new hash and asks you to type the start of the new one.
+- The container keeps `~/.config/tufpub` of your machine, so it remembers the same roots.
+
+What the check cannot do: it does not protect against somebody who holds one of your keys, and what a workflow
+is told to trust can be changed by whoever administers the repository on the server. The full protection is the
+check on the machine that signs, and later the same check on the Joomla site.
 
 ### Private keys
 

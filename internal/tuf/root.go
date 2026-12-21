@@ -88,6 +88,9 @@ type RootChange struct {
 // RotateRoot writes the next root version, signed by signers. Further
 // signatures can be added with SignRoot, for keys held by different people.
 func (r Repo) RotateRoot(c RootChange, signers []ed25519.PrivateKey) (RootStatus, error) {
+	if _, err := r.Verify(); err != nil {
+		return RootStatus{}, fmt.Errorf("the metadata of this repository does not verify, nothing was signed: %w", err)
+	}
 	if st, err := r.RootStatus(); err != nil {
 		return st, err
 	} else if !st.Complete() {
@@ -202,6 +205,9 @@ func (r Repo) signRoot(root *metadata.Metadata[metadata.RootType], priv ed25519.
 
 // SignRoot adds one signature to the newest root version without changing it.
 func (r Repo) SignRoot(priv ed25519.PrivateKey) (RootStatus, error) {
+	if _, err := r.Verify(); err != nil {
+		return RootStatus{}, fmt.Errorf("the metadata of this repository does not verify, nothing was signed: %w", err)
+	}
 	root, err := r.LoadRoot()
 	if err != nil {
 		return RootStatus{}, err
