@@ -68,9 +68,10 @@ current directory (`tufpub ui -repo <dir>` for another one):
 
 ![The menu: state of the repository above, the steps of a release and the other commands below](docs/menu.svg)
 
-A command runs inside the menu, here "Check the signatures":
+A command runs inside the menu, here "Publish a release" as a dry run: what was downloaded, what the release
+contains, and what would be published. Nothing is signed until you confirm.
 
-![A command running in the menu, with its output in a pane](docs/menu-command.svg)
+![A dry run of "Publish a release" in the menu: downloaded files, the release, what would be published](docs/menu-command.svg)
 
 The same as text:
 
