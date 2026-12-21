@@ -1,0 +1,50 @@
+# Builds the tufpub programs when a version tag is pushed and attaches them, with their
+# checksums, to a draft release. Publish the draft by hand after you have compared SHA256SUMS
+# with a build of your own (scripts/build.sh --all on the same commit gives the same files).
+#
+# Workflows that use tufpub download one of these files and check it against its sha256,
+# instead of compiling the tool in every run.
+name: release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        run: |
+          git init -q .
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Test
+        run: go vet ./... && go test ./...
+
+      - name: Build
+        run: |
+          mkdir -p bin
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" \
+              go build -trimpath -ldflags "-s -w -X main.Version=$GITHUB_REF_NAME" \
+              -o "bin/tufpub-${target%/*}-${target#*/}" ./cmd/tufpub
+          done
+          (cd bin && sha256sum tufpub-* > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes "Proof of concept, not production-ready. Check the files against SHA256SUMS." \
+            bin/tufpub-* bin/SHA256SUMS

@@ -51,7 +51,7 @@ Usage: tufpub                    menu on the terminal (same as "tufpub ui")
   withdraw   <path>   take a published archive back
   changelog           replace the published changelog.xml of an extension by an edited one
   renew               sign snapshot and timestamp again in one step
-  deploy              transfer the repository to the update host with its scripts/deploy.sh
+  deploy              check every signature and file, then transfer the repository to the update host
   snapshot            sign the next snapshot version
   timestamp           sign timestamp.json (also used for the daily refresh)
   list                list the published files: archives, updates.xml and changelog.xml
@@ -1354,14 +1354,7 @@ Back up the directory and the passphrase in different places.
 		dry := fs.Bool("dry-run", false, "show what would be transferred")
 		metadataOnly := fs.Bool("metadata-only", false, "transfer metadata/ alone")
 		fail(fs.Parse(args))
-		var pass []string
-		if *dry {
-			pass = append(pass, "--dry-run")
-		}
-		if *metadataOnly {
-			pass = append(pass, "--metadata-only")
-		}
-		runDeploy(tuf.Repo{Dir: *dir}, kpDeploy, pass)
+		runDeploy(tuf.Repo{Dir: *dir}, kpDeploy, *dry, *metadataOnly)
 
 	case "snapshot":
 		key := fs.String("key", "", "private snapshot key file, or - for standard input")

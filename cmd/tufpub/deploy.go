@@ -2,19 +2,14 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
-	"os/signal"
 	"os/user"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
-
-	"tufpub/internal/tuf"
 )
 
 // Names of the attachments and of the settings in the notes of the KeePassXC entry
@@ -317,17 +312,24 @@ func accountHome() string {
 	return home
 }
 
-// deployEnv reads the KeePassXC entry for the transfer, and the entry for
-// the ZIP files if it names one, and prepares what the script needs: a
-// directory in memory with the rclone configuration, the keys and the host
-// keys. It returns the additions to the environment and a function that
-// removes the directory again.
-func deployEnv(entry string) (env []string, done func(), err error) {
+// transferSettings is where a transfer goes and what rclone needs for it.
+type transferSettings struct {
+	Target       string // remote:path, or the short form of an SFTP login
+	Downloads    string // the same for the ZIP files; empty: they go to Target
+	RcloneConfig string // file with the remotes, empty for rclone's own
+	KeyFile      string // short form: private SSH key without passphrase
+	HostsFile    string // short form: known_hosts file
+	ForgejoHost  string // the only host archives are downloaded from
+	Token        string // read token for those downloads
+}
+
+// deployFromKeepass reads the KeePassXC entry for the transfer, and the
+// entry for the ZIP files if it names one, and writes what rclone needs into
+// a directory in memory: its configuration, the keys and the host keys. It
+// returns the settings and a function that removes the directory again.
+func deployFromKeepass(entry string) (set transferSettings, done func(), err error) {
 	if kpDB == "" {
-		return nil, nil, fmt.Errorf("-keepass-deploy needs the database it is in (-keepass-db)")
-	}
-	if _, err := exec.LookPath("rclone"); err != nil {
-		return nil, nil, fmt.Errorf("rclone is not installed: the transfer is done with it")
+		return set, nil, fmt.Errorf("-keepass-deploy needs the database it is in (-keepass-db)")
 	}
 	// in memory where the system offers that, so that no key reaches a disk
 	base := ""
@@ -336,7 +338,7 @@ func deployEnv(entry string) (env []string, done func(), err error) {
 	}
 	dir, err := os.MkdirTemp(base, "tufpub-deploy-")
 	if err != nil {
-		return nil, nil, err
+		return set, nil, err
 	}
 	remove := func() { os.RemoveAll(dir) }
 	defer func() {
@@ -347,71 +349,22 @@ func deployEnv(entry string) (env []string, done func(), err error) {
 
 	config, destination, downloads, target, how, err := deployRemote(entry, remoteMain, dir)
 	if err != nil {
-		return nil, nil, err
+		return set, nil, err
 	}
-	fmt.Printf("deploying to %s with %s\n", target, how)
-	env = []string{"DEPLOY_TARGET=" + destination}
+	fmt.Printf("Transfer to %s with %s\n", target, how)
+	set.Target = destination
 	if downloads != "" {
 		more, destination, _, target, how, err2 := deployRemote(downloads, remoteDownloads, dir)
 		if err = err2; err != nil {
-			return nil, nil, err
+			return set, nil, err
 		}
 		fmt.Printf("ZIP files go to %s with %s\n", target, how)
 		config += more
-		env = append(env, "DEPLOY_TARGET_DOWNLOADS="+destination)
-	} else {
-		env = append(env, "DEPLOY_TARGET_DOWNLOADS=")
+		set.Downloads = destination
 	}
-	file := filepath.Join(dir, "rclone.conf")
-	if err = os.WriteFile(file, []byte(config), 0o600); err != nil {
-		return nil, nil, err
+	set.RcloneConfig = filepath.Join(dir, "rclone.conf")
+	if err = os.WriteFile(set.RcloneConfig, []byte(config), 0o600); err != nil {
+		return set, nil, err
 	}
-	return append(env, "RCLONE_CONFIG="+file), remove, nil
-}
-
-// runDeploy transfers the repository to the update host with its own
-// scripts/deploy.sh. With entry, target and login come from KeePassXC;
-// without, from the environment and .deploy.env as the script reads them.
-func runDeploy(r tuf.Repo, entry string, args []string) {
-	script := filepath.Join(r.Dir, "scripts", "deploy.sh")
-	if _, err := os.Stat(script); err != nil {
-		fail(fmt.Errorf("%s is missing: the transfer is done by that script of the repository", script))
-	}
-	cmd := exec.Command("bash", append([]string{script}, args...)...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	cmd.Env = os.Environ()
-	if entry != "" {
-		env, done, err := deployEnv(entry)
-		fail(err)
-		cleanup = done
-		defer done()
-		cmd.Env = append(cmd.Env, env...)
-		if kpToken != "" && os.Getenv("FORGEJO_TOKEN") == "" {
-			// the database is open anyway: spare the script its own question for the read token
-			if t, err := keepassDB().Password(kpToken); err == nil {
-				cmd.Env = append(cmd.Env, "FORGEJO_TOKEN="+string(t))
-			}
-		}
-	}
-	// Ctrl+C reaches the script as well; wait for it, so that the key is removed afterwards
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
-	fail(cmd.Start())
-	go func() {
-		for s := range signals {
-			if s == syscall.SIGTERM {
-				_ = cmd.Process.Signal(s)
-			}
-		}
-	}()
-	err := cmd.Wait()
-	signal.Stop(signals)
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		if cleanup != nil {
-			cleanup()
-		}
-		os.Exit(max(exit.ExitCode(), 1))
-	}
-	fail(err)
+	return set, remove, nil
 }

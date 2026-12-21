@@ -541,10 +541,23 @@ one is refused by the next command.
 
 ### Transferring to the update host
 
-`tufpub deploy` (in the menu: "Transfer to the update host") runs `scripts/deploy.sh` of the repository, which
-checks every file against the hashes in the metadata and transfers it with [rclone](https://rclone.org).
-`-dry-run` shows what would be transferred, `-metadata-only` transfers `metadata/` alone. Without further
-settings the script reads the destination from its `.deploy.env`.
+`tufpub deploy` (in the menu: "Transfer to the update host") puts the repository where Joomla sites fetch it.
+It runs no script of the repository: what handles your logins is the tool itself.
+
+1. It checks every signature from the trusted first root on (see
+   [What is checked before anything is signed](#what-is-checked-before-anything-is-signed)) and stops if one
+   does not hold or the repository is not complete.
+2. It downloads archives that are not below `targets/`, from the address `sources.json` names, only from the
+   host set as `FORGEJO_HOST`, and keeps a download only if it is the signed file.
+3. It checks every file against length and sha256 in the signed list. If one differs, nothing is transferred.
+4. It hands the files to [rclone](https://rclone.org): the ZIP files first, then the other files, then the
+   metadata, and `timestamp.json` last. Files that were withdrawn are deleted at the destination, in the
+   directories of the extensions only, never in their subdirectories and never dot files such as `.htaccess`.
+
+`-dry-run` shows what would be transferred and deleted, `-metadata-only` transfers `metadata/` alone. Without a
+KeePassXC entry the destination comes from the environment or from the file `.deploy.env` in the repository
+(not in Git; settings only, nothing in it is executed): `DEPLOY_TARGET`, optionally `DEPLOY_TARGET_DOWNLOADS`,
+written as `user@host:/path` for SFTP or as `remote:path` for a remote of your rclone configuration.
 
 **Destination and login in KeePassXC.** `-keepass-deploy <entry>` (or `$TUFPUB_KEEPASS_DEPLOY_ENTRY`, in the menu
 "Entry for the transfer") names an entry of the database given with `-keepass-db`. The URL of the entry says what
@@ -723,8 +736,8 @@ There are two ways to run `tufpub`, each for one place:
 
 | Where | How | Why |
 |---|---|---|
-| On your own machine | in a container, with `scripts/docker.sh` | `tufpub` calls `keepassxc-cli`, `rclone`, `jq`, `curl` and `ssh-keygen`. The image brings all of them in versions that were tested together; what a system has installed differs from machine to machine and is the usual reason something fails |
-| In a workflow | the binary built in the job, and `scripts/deploy.sh` of the repository directly on the runner | a job starts from a clean image anyway, needs no KeePassXC, and installs the two or three tools it uses itself |
+| On your own machine | in a container, with `scripts/docker.sh` | `tufpub` calls `keepassxc-cli` and `rclone`. The image brings both in versions that were tested together; what a system has installed differs from machine to machine and is the usual reason something fails |
+| In a workflow | the program directly on the runner, without Docker: downloaded from a release and checked against its sha256, or compiled in the job | a job starts from a clean image anyway, needs no KeePassXC, and installs `rclone` itself |
 
 ### On your own machine: the container
 
@@ -758,11 +771,22 @@ nothing changes until you run `scripts/docker.sh --build`.
   the command ends. Whether the Docker service itself runs rootless is a matter of your Docker installation.
 - The image is about 730 MB, because the KeePassXC package brings its window libraries along.
 
-### In a workflow: the binary
+### In a workflow: the program
 
-A job builds the binary from a commit you have reviewed and calls it directly; the `timestamp` workflow of a
-metadata repository does that to sign the timestamp. The transfer in a workflow is `scripts/deploy.sh` of that
-repository, which needs `bash`, `jq`, `curl`, `sha256sum` and `rclone` 1.55 or newer on the runner.
+A workflow needs the program and nothing around it. There are two ways to get it onto the runner, and neither
+starts a container:
+
+- **Download a released program** and check it: every release of this repository carries the programs for Linux
+  and macOS and a file `SHA256SUMS`. The workflow downloads one file and uses it only if its sha256 is the one
+  you wrote into the settings of your repository. Compare that hash once with a build of your own:
+  `scripts/build.sh --all` on the same tag gives the same files.
+- **Compile it in the job** from a commit you have reviewed: check out the source, set up Go, `go build`. That
+  takes about a minute longer and needs no release.
+
+The workflows of a metadata repository do the first if `TUFPUB_URL` and `TUFPUB_SHA256` are set, else the
+second. They sign the timestamp with `tufpub timestamp` and transfer with `tufpub deploy`, which needs `rclone`
+1.55 or newer on the runner. Set `TUFPUB_ROOT_SHA256` there: a workflow never decides by itself which root to
+trust.
 
 ```sh
 scripts/build.sh              # build bin/tufpub-<os>-<arch> for this machine
@@ -770,14 +794,14 @@ scripts/build.sh --all        # linux and darwin, amd64 and arm64
 ```
 
 The script uses a local Go (1.27 or newer) if there is one, else the `golang` Docker image. `tufpub version`
-prints the version the binary was built from.
+prints the version the program was built from.
 
 ### Without Docker on your own machine
 
 `scripts/build.sh --install` builds the binary and copies it to `~/.local/bin/tufpub` (`--install <dir>` for
-another directory). This way is not tested: you then need `keepassxc-cli`, `rclone` (1.55 or newer), `jq`,
-`curl`, `bash` and `ssh-keygen` in your `PATH`, in versions that work together, and a difference to the
-container is the first thing to rule out when something fails.
+another directory). This way is not tested: you then need `keepassxc-cli` and `rclone` (1.55 or newer) in your
+`PATH`, in versions that work together, and a difference to the container is the first thing to rule out when
+something fails.
 
 ## Tests
 
