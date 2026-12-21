@@ -221,12 +221,14 @@ func TestSwitchPick(t *testing.T) {
 }
 
 func TestParseDeployTarget(t *testing.T) {
-	good := []struct{ url, user, want, method string }{
-		{"ssh://host.example.org/var/www/updates/", "deploy", "deploy@host.example.org:/var/www/updates port ", "rsync"},
-		{"sftp://host.example.org:2222/htdocs", "u123", "u123@host.example.org:/htdocs port 2222", "sftp"},
-		{"host.example.org:/srv/up", "me", "me@host.example.org:/srv/up port ", ""},
-		{"other@host.example.org:/srv/up", "", "other@host.example.org:/srv/up port ", ""},
-		{"ssh://other@host.example.org/srv/up", "me", "me@host.example.org:/srv/up port ", "rsync"},
+	good := []struct{ url, user, want string }{
+		{"ssh://host.example.org/var/www/updates/", "deploy", "sftp deploy@host.example.org:/var/www/updates port "},
+		{"sftp://host.example.org:2222/htdocs", "u123", "sftp u123@host.example.org:/htdocs port 2222"},
+		{"host.example.org:/srv/up", "me", "sftp me@host.example.org:/srv/up port "},
+		{"other@host.example.org:/srv/up", "", "sftp other@host.example.org:/srv/up port "},
+		{"ssh://other@host.example.org/srv/up", "me", "sftp me@host.example.org:/srv/up port "},
+		{"s3://s3.example.org/bucket/updates/", "AKIDEXAMPLE", "s3 AKIDEXAMPLE@s3.example.org:bucket/updates port "},
+		{"s3://storage.example.org:9000/bucket", "key", "s3 key@storage.example.org:bucket port 9000"},
 	}
 	for _, g := range good {
 		got, err := parseDeployTarget(g.url, g.user)
@@ -234,8 +236,8 @@ func TestParseDeployTarget(t *testing.T) {
 			t.Errorf("%s: %v", g.url, err)
 			continue
 		}
-		if s := got.User + "@" + got.Host + ":" + got.Path + " port " + got.Port; s != g.want || got.Method != g.method {
-			t.Errorf("%s: %s, method %q", g.url, s, got.Method)
+		if s := got.Kind + " " + got.User + "@" + got.Host + ":" + got.Path + " port " + got.Port; s != g.want {
+			t.Errorf("%s: %s", g.url, s)
 		}
 	}
 	for _, bad := range [][2]string{
@@ -243,6 +245,8 @@ func TestParseDeployTarget(t *testing.T) {
 		{"ssh://host.example.org/a b", "me"}, {"ssh://host.example.org/a/../b", "me"}, {"ssh://host.example.org/x", ""},
 		{"ssh://host.example.org/x", "-oProxyCommand=x"}, {"ssh://-oProxyCommand=x/x", "me"}, {"host.example.org:relative", "me"},
 		{"ssh://host.example.org/x;rm", "me"},
+		{"s3://s3.example.org", "key"}, {"s3://s3.example.org/", "key"}, {"s3://s3.example.org/bucket", ""},
+		{"s3://s3.example.org/bucket/a b", "key"}, {"s3://s3.example.org/bucket/../x", "key"}, {"s3://s3.example.org/bucket", "key\nx = y"},
 	} {
 		if got, err := parseDeployTarget(bad[0], bad[1]); err == nil {
 			t.Errorf("%s with user %q was accepted: %+v", bad[0], bad[1], got)
@@ -250,46 +254,32 @@ func TestParseDeployTarget(t *testing.T) {
 	}
 }
 
-func TestAskpassAnswer(t *testing.T) {
-	secret := []byte("s3cret")
-	for _, c := range []struct {
-		prompt string
-		key    bool
-		answer bool
-	}{
-		{"me@host's password: ", false, true},
-		{"(me@host) Password: ", false, true},
-		{"Enter passphrase for key '/dev/shm/x/key': ", true, true},
-		{"me@host's password: ", true, false}, // a key is set: no password login
-		{"Enter passphrase for key '/home/me/.ssh/id': ", false, false},
-		{"The authenticity of host 'h' can't be established.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? ", false, false},
-		{"Verification code: ", false, false},
-	} {
-		got, refused := askpassAnswer(c.prompt, secret, c.key)
-		if (got != nil) != c.answer || (refused == "") != c.answer {
-			t.Errorf("%q (key %v): answer %q, refused %q", c.prompt, c.key, got, refused)
-		}
-	}
-	if got, _ := askpassAnswer("me@host's password: ", nil, false); got != nil {
-		t.Errorf("an entry without a password answered")
-	}
-}
-
-func TestSSHConfig(t *testing.T) {
-	target := deployTarget{User: "me", Host: "h", Port: "2222", Path: "/x"}
-	key := sshConfig(target, "/dev/shm/d/key", "/dev/shm/d/known_hosts", true)
-	for _, want := range []string{"User me\n", "Port 2222\n", "IdentityFile /dev/shm/d/key\n", "IdentitiesOnly yes\n", "PasswordAuthentication no\n",
-		"UserKnownHostsFile /dev/shm/d/known_hosts\n", "StrictHostKeyChecking yes\n"} {
+func TestRcloneRemote(t *testing.T) {
+	sftp := deployTarget{Kind: "sftp", User: "me", Host: "h", Port: "2222", Path: "/x"}
+	key := rcloneRemote("main", sftp, remoteSecrets{KeyFile: "/dev/shm/d/key", HostsFile: "/dev/shm/d/known_hosts", KeyPassphrase: "OBSCURED", Password: "NEVER"})
+	for _, want := range []string{"[main]\n", "type = sftp\n", "host = h\n", "user = me\n", "port = 2222\n", "key_file = /dev/shm/d/key\n",
+		"key_file_pass = OBSCURED\n", "known_hosts_file = /dev/shm/d/known_hosts\n", "shell_type = none\n"} {
 		if !strings.Contains(key, want) {
 			t.Errorf("with a key: %q is missing in\n%s", want, key)
 		}
 	}
-	password := sshConfig(deployTarget{User: "me", Host: "h", Path: "/x"}, "", "", true)
-	if !strings.Contains(password, "PubkeyAuthentication no\n") || strings.Contains(password, "Port") || strings.Contains(password, "UserKnownHostsFile") {
+	if strings.Contains(key, "pass = NEVER") {
+		t.Errorf("with a key the password login must stay off:\n%s", key)
+	}
+	password := rcloneRemote("main", deployTarget{Kind: "sftp", User: "me", Host: "h", Path: "/x"}, remoteSecrets{HostsFile: "/k", Password: "OBSCURED"})
+	if !strings.Contains(password, "\npass = OBSCURED\n") || strings.Contains(password, "port") || strings.Contains(password, "key_file") {
 		t.Errorf("with a password:\n%s", password)
 	}
-	if agent := sshConfig(target, "", "", false); strings.Contains(agent, "PubkeyAuthentication") || strings.Contains(agent, "IdentityFile") {
-		t.Errorf("without key and password:\n%s", agent)
+	s3 := rcloneRemote("dl", deployTarget{Kind: "s3", User: "AKID", Host: "s3.example.org", Endpoint: "https://s3.example.org", Path: "b"}, remoteSecrets{SecretKey: "sk"})
+	for _, want := range []string{"[dl]\n", "type = s3\n", "provider = Other\n", "endpoint = https://s3.example.org\n", "region = us-east-1\n",
+		"access_key_id = AKID\n", "secret_access_key = sk\n", "no_check_bucket = true\n"} {
+		if !strings.Contains(s3, want) {
+			t.Errorf("s3: %q is missing in\n%s", want, s3)
+		}
+	}
+	aws := rcloneRemote("dl", deployTarget{Kind: "s3", User: "AKID", Host: "s3.eu-central-1.amazonaws.com", Endpoint: "https://s3.eu-central-1.amazonaws.com", Region: "eu-central-1", Path: "b"}, remoteSecrets{SecretKey: "sk"})
+	if !strings.Contains(aws, "provider = AWS\n") || !strings.Contains(aws, "region = eu-central-1\n") {
+		t.Errorf("aws:\n%s", aws)
 	}
 }
 
@@ -383,5 +373,12 @@ func TestThemeIsRemembered(t *testing.T) {
 	}
 	if got := newStyles("nonsense").name; got != "classic" {
 		t.Errorf("an unknown name: %s", got)
+	}
+}
+
+func TestEntrySettings(t *testing.T) {
+	got := entrySettings("bought 2026\r\nregion = eu-central-1\ndownloads_entry=tufpub/bucket\nendpoint=\nother=x\nprovider")
+	if len(got) != 3 || got["region"] != "eu-central-1" || got["downloads_entry"] != "tufpub/bucket" || got["endpoint"] != "" {
+		t.Errorf("settings: %v", got)
 	}
 }

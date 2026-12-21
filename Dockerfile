@@ -14,7 +14,7 @@ FROM debian:trixie-slim
 # scripts/deploy.sh of a repository needs for "tufpub deploy".
 RUN apt-get update \
     && apt-get install -y --no-install-recommends keepassxc ca-certificates \
-       bash openssh-client rsync jq curl findutils coreutils \
+       bash openssh-client rclone jq curl findutils coreutils \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /tufpub /usr/local/bin/tufpub
 ENV LANG=C.UTF-8 TERM=xterm-256color

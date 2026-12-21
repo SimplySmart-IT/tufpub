@@ -27,6 +27,8 @@ on other systems are very welcome.
 | `root-sign` | add one more signature to the newest root, for root keys held by different people |
 | `fetch`, `release`, `withdraw`, `changelog` | publish an extension release, take one back, correct the changelog; see below |
 | `targets` | add or remove targets and sign the next targets version; applies the retention mode |
+| `cosign`, `join`, `signers` | several people sign a release; see [Several signers](#several-signers) |
+| `deploy` | transfer the repository to the update host, an S3 storage or both; see [Transferring to the update host](#transferring-to-the-update-host) |
 | `renew` | sign snapshot and timestamp again in one step |
 | `snapshot` | sign the next snapshot version |
 | `timestamp` | sign `timestamp.json`; also the daily refresh |
@@ -493,45 +495,88 @@ one is refused by the next command.
 ### Transferring to the update host
 
 `tufpub deploy` (in the menu: "Transfer to the update host") runs `scripts/deploy.sh` of the repository, which
-checks every file against the signed metadata and transfers it with rsync or SFTP. `-dry-run` shows what would be
-transferred, `-metadata-only` transfers `metadata/` alone. Without further settings the script reads target and
-method from its `.deploy.env`, as it does when called by hand.
+checks every file against the hashes in the metadata and transfers it with [rclone](https://rclone.org).
+`-dry-run` shows what would be transferred, `-metadata-only` transfers `metadata/` alone. Without further
+settings the script reads the destination from its `.deploy.env`.
 
-**Target and login in KeePassXC.** `-keepass-deploy <entry>` (or `$TUFPUB_KEEPASS_DEPLOY_ENTRY`, in the menu
-"Entry for the transfer") names an entry of the database given with `-keepass-db` that describes the update host:
+**Destination and login in KeePassXC.** `-keepass-deploy <entry>` (or `$TUFPUB_KEEPASS_DEPLOY_ENTRY`, in the menu
+"Entry for the transfer") names an entry of the database given with `-keepass-db`. The URL of the entry says what
+kind of destination it is.
+
+A host with SFTP, which every account with SSH access offers:
 
 | Field of the entry | Content |
 |---|---|
+| URL | `sftp://host[:port]/path/to/docroot` (`ssh://…` and `host:/path` mean the same) |
 | User name | the user of the login |
-| URL | `ssh://host[:port]/path/to/docroot` to transfer with rsync, `sftp://host[:port]/path/to/docroot` for SFTP, or `host:/path` (method as in `.deploy.env`, else rsync) |
 | Attachment `ssh_key` | a private SSH key, if the host accepts one (recommended) |
 | Password | with `ssh_key`: the passphrase of that key. Without: the password of the login, for hosts that offer user name and password only |
 | Attachment `known_hosts` | the host key of the update host, e.g. the output of `ssh-keyscan -p <port> <host>`, compared with the fingerprint your hoster publishes |
 
-With neither key nor password in the entry, the keys of your SSH agent or `~/.ssh` are used.
+With neither key nor password in the entry, the keys of your SSH agent are used; in the container that needs
+`TUFPUB_DOCKER_SSH_AGENT=1` (see [Installing](#installing)).
+
+An S3 storage (AWS, MinIO, the object storage of a hoster):
+
+| Field of the entry | Content |
+|---|---|
+| URL | `s3://host[:port]/bucket` or `s3://host/bucket/folder`; the host is the address of the storage, reached with `https` |
+| User name | the access key |
+| Password | the secret key |
+| Notes, line `region=…` | the region the storage expects. Without the line: `us-east-1`, which MinIO and most self-hosted storages use; other providers name theirs next to the address |
+| Notes, line `endpoint=…` | only if the storage is not reached at `https://<host of the URL>`, for example `endpoint=http://localhost:9000` for a test |
+| Notes, line `provider=…` | only if rclone needs to know the provider (its names: `AWS`, `Minio`, `Wasabi`, …); `AWS` is set by itself for `*.amazonaws.com` |
+
+**ZIP files to a second destination.** The line `downloads_entry=<name of another entry>` in the notes of the
+entry sends the ZIP files to the destination that other entry describes, and everything else (update server
+files, changelogs, metadata) to the first. Typical: the files Joomla reads on the update host, the archives of
+extensions that are not public in a private bucket. Other lines in the notes are left alone.
 
 ```bash
 ssh-keygen -t ed25519 -f deploy_key -C "updates deployment"     # asks for a passphrase: the one of the entry
 ssh-keyscan -p 22 updates.example.org > known_hosts             # compare before you trust it
-keepassxc-cli attachment-import ~/Passwords.kdbx tufpub/update-host ssh_key deploy_key
-keepassxc-cli attachment-import ~/Passwords.kdbx tufpub/update-host known_hosts known_hosts
+keepassxc-cli add -u deploy --url sftp://updates.example.org/var/www/updates -p \
+    --notes "downloads_entry=tufpub/bucket" "$TUFPUB_KEEPASS_DB" tufpub/update-host
+keepassxc-cli attachment-import "$TUFPUB_KEEPASS_DB" tufpub/update-host ssh_key deploy_key
+keepassxc-cli attachment-import "$TUFPUB_KEEPASS_DB" tufpub/update-host known_hosts known_hosts
+keepassxc-cli add -u <access key> --url s3://s3.example.org/my-bucket/downloads -p \
+    --notes "region=eu-central-1" "$TUFPUB_KEEPASS_DB" tufpub/bucket
 ```
 
-Put `deploy_key.pub` into `~/.ssh/authorized_keys` of the user on the host, then delete `deploy_key` on your
-machine: the copy in the database is the one that is used.
+`-p` asks for the password of the new entry: the passphrase of the key, or the secret key of the storage. The
+entries can as well be made in the KeePassXC window. Put `deploy_key.pub` into `~/.ssh/authorized_keys` of the
+user on the host, then delete `deploy_key` on your machine: the copy in the database is the one that is used.
+
+**Which key is what.** A transfer uses logins, never a TUF key, and each login should be able to do nothing else:
+
+| Login | Rights it needs | Where it is kept |
+|---|---|---|
+| SSH key (or password) of the update host | write the document root of the updates; an SFTP-only account without a shell is enough | KeePassXC entry; the key protected by a passphrase, which is the password of the entry |
+| S3 access key for writing | on the one bucket or folder: list, read, write and delete objects. Not: create or delete buckets, change policies | KeePassXC entry of its own |
+| S3 access key for reading | read objects of the same bucket. This is the key a download portal gets; never give it the writing one | the settings of the portal, not here |
+
+- One key per purpose and per place it is kept in. If one leaks, you replace it in one place: create the new
+  key, change the entry, run `tufpub deploy -dry-run`, then remove the old key at the host or the storage.
+  Nothing has to be signed again, because these keys sign nothing.
+- The keys of the workflows are separate ones, kept as secrets of the repository; its README lists them.
+- An SSH key created for the transfer does not belong into `~/.ssh` or an SSH agent. Its only copy is the
+  attachment of the entry.
 
 What happens during a transfer:
 
-- The master password is asked once. Key, host key and an SSH configuration are written to a directory in memory
-  (`/dev/shm`) that only you can read, and removed when the transfer ends, also after `Ctrl+C`.
-- `ssh` asks `tufpub` for the passphrase or password over a socket in that directory. Neither appears in a command
-  line, in the environment or in a file.
+- The master password is asked once. The settings rclone needs, the SSH key and the host key are written to a
+  directory in memory (`/dev/shm`) that only you can read, and removed when the transfer ends, also after
+  `Ctrl+C`. With the container, that directory lies inside the container and goes with it.
+- No secret appears in a command line or in the environment. In the settings file the secret key of an S3
+  storage is plain text, and passwords are in the form rclone uses, which hides them from a glance and is no
+  encryption. That is why the file exists only in memory and only for the transfer.
 - A host whose key is not known is refused; nobody is asked to accept one during a transfer. Without the
   attachment `known_hosts`, the host has to be in your own `~/.ssh/known_hosts`: connect once by hand.
-- A password is tried once per connection. Your own `~/.ssh/config` is not read for this transfer.
 
-A key is the better choice where the host offers it: it cannot be guessed, and the host can restrict it to one
-directory or command. The password login is meant for hosts that offer nothing else.
+**Other destinations.** Anything else rclone can write to (WebDAV, FTP, other cloud storages) works with a remote
+you define yourself with `rclone config`, named as `remote:path` in `.deploy.env` of the repository. For an SFTP
+remote of your own set its `known_hosts_file`; without it rclone accepts any host key. Your rclone configuration
+is read-only inside the container.
 
 ### Replacing root keys
 
@@ -625,11 +670,19 @@ These come from tests against php-tuf 1.0.3, not from the TUF specification:
 - `consistent_snapshot` is always true, keys are ed25519, expiry times have
   whole seconds.
 
-## Running in a container (recommended)
+## Installing
 
-`scripts/docker.sh` runs `tufpub` in a container that brings everything it calls, `keepassxc-cli` included. You
-need Docker and nothing else: no Go, and no KeePassXC command line, which a Flatpak or AppImage of KeePassXC does
-not put in `PATH` anyway. Everybody then runs the same versions.
+There are two ways to run `tufpub`, each for one place:
+
+| Where | How | Why |
+|---|---|---|
+| On your own machine | in a container, with `scripts/docker.sh` | `tufpub` calls `keepassxc-cli`, `rclone`, `jq`, `curl` and `ssh-keygen`. The image brings all of them in versions that were tested together; what a system has installed differs from machine to machine and is the usual reason something fails |
+| In a workflow | the binary built in the job, and `scripts/deploy.sh` of the repository directly on the runner | a job starts from a clean image anyway, needs no KeePassXC, and installs the two or three tools it uses itself |
+
+### On your own machine: the container
+
+`scripts/docker.sh` runs `tufpub` in a container. You need Docker and nothing else: no Go, no rclone, and no
+KeePassXC command line, which a Flatpak or AppImage of KeePassXC does not put in `PATH` anyway.
 
 ```bash
 scripts/docker.sh --install     # puts a "tufpub" command into ~/.local/bin that calls this script
@@ -638,33 +691,46 @@ tufpub status
 scripts/docker.sh --build       # build the image again after an update of the sources
 ```
 
+`tufpub version`, and the head line of the menu, show the commit the image was built from. After `git pull`
+nothing changes until you run `scripts/docker.sh --build`.
+
 - Paths are the same inside the container as outside. Mounted are the current directory, the directory of the
   KeePassXC database, the keys directory, and what the menu remembers from earlier (repositories, their keys
   directories and databases). A directory the menu should switch to for the first time has to be named in
   `TUFPUB_DOCKER_MOUNTS` (several separated by `:`), or start `tufpub` in it once.
 - `FORGEJO_TOKEN`, `TUFPUB_KEYS`, the `TUFPUB_KEEPASS_*` variables, `TUFPUB_THEME` and the `DEPLOY_*` settings
   of a transfer are handed on. Their values do not appear in a command line.
-- For `tufpub deploy` the image brings `ssh`, `rsync` and `sftp`. Your `~/.ssh` is mounted read-only and a
-  running SSH agent is passed on, for transfers that do not take their login from KeePassXC.
+- For `tufpub deploy` the image brings `rclone`. From `~/.ssh` only `known_hosts` is mounted, read-only, to
+  check the key of the host; your rclone configuration is mounted read-only as well. Your private SSH keys are
+  not reachable from the container. A transfer that takes its login from the SSH agent instead of KeePassXC
+  needs `TUFPUB_DOCKER_SSH_AGENT=1`: the container can then use every key the agent holds while it runs, so
+  prefer a KeePassXC entry with a key of its own.
 - `TUFPUB_DOCKER_ARGS` adds options to `docker run`, for example `--network <name>`.
-- The container runs as you, so files it writes belong to you, and it is removed when the command ends.
-- The image is about 650 MB, because the KeePassXC package brings its window libraries along.
+- The container does not run as root: it runs with your user and group ID, so files it writes belong to you. It
+  has no capabilities and cannot gain privileges (`--cap-drop ALL`, `no-new-privileges`), and it is removed when
+  the command ends. Whether the Docker service itself runs rootless is a matter of your Docker installation.
+- The image is about 730 MB, because the KeePassXC package brings its window libraries along.
 
-A scheduled job that only signs the timestamp does not need the container: it builds the binary as below.
+### In a workflow: the binary
 
-## Building
+A job builds the binary from a commit you have reviewed and calls it directly; the `timestamp` workflow of a
+metadata repository does that to sign the timestamp. The transfer in a workflow is `scripts/deploy.sh` of that
+repository, which needs `bash`, `jq`, `curl`, `sha256sum` and `rclone` 1.55 or newer on the runner.
 
 ```sh
-scripts/build.sh --install    # build and copy to ~/.local/bin/tufpub, so "tufpub" can be called
-scripts/build.sh              # only build bin/tufpub-<os>-<arch> for this machine
+scripts/build.sh              # build bin/tufpub-<os>-<arch> for this machine
 scripts/build.sh --all        # linux and darwin, amd64 and arm64
 ```
 
-`--install <dir>` installs into another directory. The script says so if that directory is not in your `PATH`;
-then add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` or `~/.zshrc` and open a new terminal.
+The script uses a local Go (1.27 or newer) if there is one, else the `golang` Docker image. `tufpub version`
+prints the version the binary was built from.
 
-The script uses a local Go (1.27 or newer) if there is one, else the `golang` Docker image, so Go does not have to
-be installed. `tufpub version` prints the version the binary was built from.
+### Without Docker on your own machine
+
+`scripts/build.sh --install` builds the binary and copies it to `~/.local/bin/tufpub` (`--install <dir>` for
+another directory). This way is not tested: you then need `keepassxc-cli`, `rclone` (1.55 or newer), `jq`,
+`curl`, `bash` and `ssh-keygen` in your `PATH`, in versions that work together, and a difference to the
+container is the first thing to rule out when something fails.
 
 ## Tests
 

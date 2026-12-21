@@ -193,6 +193,12 @@ func (c *Client) Fields(entry string, names ...string) ([]string, error) {
 	return lines, nil
 }
 
+// Notes returns the notes of an entry, with their line breaks.
+func (c *Client) Notes(entry string) (string, error) {
+	out, err := c.call("show", []string{"--attributes", "Notes"}, entry)
+	return strings.TrimRight(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n"), err
+}
+
 // AttachmentOf returns one attachment of any entry, and whether it exists.
 func (c *Client) AttachmentOf(entry, name string) ([]byte, bool, error) {
 	out, err := c.call("attachment-export", []string{"--stdout"}, entry, name)

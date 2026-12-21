@@ -468,7 +468,7 @@ func (m *uiModel) switchForm(u uiSettings, token string) {
 		{Label: "Entry for the API token", Value: u.KeepassToken,
 			Hint: "its password is the Forgejo API token, e.g. tufpub/forgejo", Optional: true},
 		{Label: "Entry for the transfer", Value: u.KeepassDeploy,
-			Hint: "login of the update host: user name, URL ssh://host/path or sftp://…, password or key", Optional: true},
+			Hint: "where the files go: URL sftp://host/path or s3://host/bucket, with user name and password or key", Optional: true},
 		{Section: "Keys in a directory, if not in KeePassXC", Label: "Keys directory", Value: u.Keys,
 			Hint: "directory with the key files; empty if they are in KeePassXC only", Optional: true, Path: pathDir},
 		{Section: "Forgejo API token, if not from KeePassXC", Label: "API token", Value: token, Secret: true,

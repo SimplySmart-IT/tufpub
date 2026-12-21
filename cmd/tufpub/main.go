@@ -551,10 +551,6 @@ func printRoot(st tuf.RootStatus) {
 }
 
 func main() {
-	if socket := os.Getenv(askpassEnv); socket != "" {
-		askpassMain(socket) // started by ssh during a transfer
-		return
-	}
 	if len(os.Args) < 2 {
 		// without a command: the menu, if there is a terminal to show it on
 		if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
