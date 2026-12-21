@@ -1,45 +1,113 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="906" height="678" viewBox="0 0 906 678" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">
+<svg xmlns="http://www.w3.org/2000/svg" width="906" height="678" viewBox="0 0 906 678" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="14">
 <rect width="100%" height="100%" rx="8" fill="#16181d"/>
-<text x="16.0" y="30.0" textLength="873.6" lengthAdjust="spacingAndGlyphs" fill="#3fb0b8">╭──────────────────────────────────────────────────────────────────────────────────────────────────────╮</text>
+<text x="16.0" y="30.0" fill="#3fb0b8">╭──────────────────────────────────────────────────────────────────────────────────────────────────────╮</text>
 <rect x="19.6" y="35.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="32.8" y="49.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#3fb0b8" font-weight="bold">TUFpub</text>
-<text x="83.2" y="49.0" textLength="386.4" lengthAdjust="spacingAndGlyphs" fill="#7f95a3">  dev  ·  signed updates for Joomla extensions</text>
+<text x="32.8" y="49.0" fill="#3fb0b8" font-weight="bold">TUFpub</text>
+<text x="100.0" y="49.0" fill="#7f95a3">dev</text>
+<text x="142.0" y="49.0" fill="#7f95a3">·</text>
+<text x="167.2" y="49.0" fill="#7f95a3">signed</text>
+<text x="226.0" y="49.0" fill="#7f95a3">updates</text>
+<text x="293.2" y="49.0" fill="#7f95a3">for</text>
+<text x="326.8" y="49.0" fill="#7f95a3">Joomla</text>
+<text x="385.6" y="49.0" fill="#7f95a3">extensions</text>
 <rect x="884.8" y="35.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="54.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="884.8" y="54.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="73.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="32.8" y="87.0" textLength="168.0" lengthAdjust="spacingAndGlyphs" fill="#3fb0b8" font-weight="bold">Check the signatures</text>
+<text x="32.8" y="87.0" fill="#3fb0b8" font-weight="bold">Check</text>
+<text x="83.2" y="87.0" fill="#3fb0b8" font-weight="bold">the</text>
+<text x="116.8" y="87.0" fill="#3fb0b8" font-weight="bold">signatures</text>
 <rect x="884.8" y="73.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="92.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="32.8" y="106.0" textLength="823.2" lengthAdjust="spacingAndGlyphs" fill="#7f95a3">$ tufpub verify -repo /tmp/tufpub-demo/updates.example.org -keys /tmp/tufpub-demo/keys -keepass-d…</text>
+<text x="32.8" y="106.0" fill="#7f95a3">$</text>
+<text x="49.6" y="106.0" fill="#7f95a3">tufpub</text>
+<text x="108.4" y="106.0" fill="#7f95a3">verify</text>
+<text x="167.2" y="106.0" fill="#7f95a3">-repo</text>
+<text x="217.6" y="106.0" fill="#7f95a3">/tmp/tufpub-demo/updates.example.org</text>
+<text x="528.4" y="106.0" fill="#7f95a3">-keys</text>
+<text x="578.8" y="106.0" fill="#7f95a3">/tmp/tufpub-demo/keys</text>
+<text x="763.6" y="106.0" fill="#7f95a3">-keepass-d…</text>
 <rect x="884.8" y="92.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="111.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="884.8" y="111.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="130.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="24.4" y="144.0" textLength="856.8" lengthAdjust="spacingAndGlyphs" fill="#d5d8de"> Verified                                                                                             </text>
+<text x="32.8" y="144.0" fill="#d5d8de">Verified</text>
 <rect x="884.8" y="130.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="149.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="24.4" y="163.0" textLength="856.8" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">   Trusted root sha256 28ecb84f451122b3309b539768e0d991c0aaad3faf90cfde25498ec4e7c0c03f               </text>
+<text x="49.6" y="163.0" fill="#d5d8de">Trusted</text>
+<text x="116.8" y="163.0" fill="#d5d8de">root</text>
+<text x="158.8" y="163.0" fill="#d5d8de">sha256</text>
+<text x="217.6" y="163.0" fill="#d5d8de">28ecb84f451122b3309b539768e0d991c0aaad3faf90cfde25498ec4e7c0c03f</text>
 <rect x="884.8" y="149.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="168.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="24.4" y="182.0" textLength="856.8" lengthAdjust="spacingAndGlyphs" fill="#d5d8de"> (metadata/1.root.json)                                                                               </text>
+<text x="32.8" y="182.0" fill="#d5d8de">(metadata/1.root.json)</text>
 <rect x="884.8" y="168.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="187.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="24.4" y="201.0" textLength="856.8" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">   Root        version 1, every version signed by the keys of the one before                          </text>
+<text x="49.6" y="201.0" fill="#d5d8de">Root</text>
+<text x="150.4" y="201.0" fill="#d5d8de">version</text>
+<text x="217.6" y="201.0" fill="#d5d8de">1,</text>
+<text x="242.8" y="201.0" fill="#d5d8de">every</text>
+<text x="293.2" y="201.0" fill="#d5d8de">version</text>
+<text x="360.4" y="201.0" fill="#d5d8de">signed</text>
+<text x="419.2" y="201.0" fill="#d5d8de">by</text>
+<text x="444.4" y="201.0" fill="#d5d8de">the</text>
+<text x="478.0" y="201.0" fill="#d5d8de">keys</text>
+<text x="520.0" y="201.0" fill="#d5d8de">of</text>
+<text x="545.2" y="201.0" fill="#d5d8de">the</text>
+<text x="578.8" y="201.0" fill="#d5d8de">one</text>
+<text x="612.4" y="201.0" fill="#d5d8de">before</text>
 <rect x="884.8" y="187.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="206.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="24.4" y="220.0" textLength="856.8" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">   Targets     version 4, signed by keys of the root                                                  </text>
+<text x="49.6" y="220.0" fill="#d5d8de">Targets</text>
+<text x="150.4" y="220.0" fill="#d5d8de">version</text>
+<text x="217.6" y="220.0" fill="#d5d8de">4,</text>
+<text x="242.8" y="220.0" fill="#d5d8de">signed</text>
+<text x="301.6" y="220.0" fill="#d5d8de">by</text>
+<text x="326.8" y="220.0" fill="#d5d8de">keys</text>
+<text x="368.8" y="220.0" fill="#d5d8de">of</text>
+<text x="394.0" y="220.0" fill="#d5d8de">the</text>
+<text x="427.6" y="220.0" fill="#d5d8de">root</text>
 <rect x="884.8" y="206.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="225.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="24.4" y="239.0" textLength="856.8" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">   Snapshot    version 4, signed by keys of the root                                                  </text>
+<text x="49.6" y="239.0" fill="#d5d8de">Snapshot</text>
+<text x="150.4" y="239.0" fill="#d5d8de">version</text>
+<text x="217.6" y="239.0" fill="#d5d8de">4,</text>
+<text x="242.8" y="239.0" fill="#d5d8de">signed</text>
+<text x="301.6" y="239.0" fill="#d5d8de">by</text>
+<text x="326.8" y="239.0" fill="#d5d8de">keys</text>
+<text x="368.8" y="239.0" fill="#d5d8de">of</text>
+<text x="394.0" y="239.0" fill="#d5d8de">the</text>
+<text x="427.6" y="239.0" fill="#d5d8de">root</text>
 <rect x="884.8" y="225.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="244.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="24.4" y="258.0" textLength="856.8" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">   Timestamp   version 4, signed by keys of the root                                                  </text>
+<text x="49.6" y="258.0" fill="#d5d8de">Timestamp</text>
+<text x="150.4" y="258.0" fill="#d5d8de">version</text>
+<text x="217.6" y="258.0" fill="#d5d8de">4,</text>
+<text x="242.8" y="258.0" fill="#d5d8de">signed</text>
+<text x="301.6" y="258.0" fill="#d5d8de">by</text>
+<text x="326.8" y="258.0" fill="#d5d8de">keys</text>
+<text x="368.8" y="258.0" fill="#d5d8de">of</text>
+<text x="394.0" y="258.0" fill="#d5d8de">the</text>
+<text x="427.6" y="258.0" fill="#d5d8de">root</text>
 <rect x="884.8" y="244.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="263.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="884.8" y="263.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="282.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="24.4" y="296.0" textLength="856.8" lengthAdjust="spacingAndGlyphs" fill="#d5d8de"> Complete: every role is signed and describes the newest version of the one below it.                 </text>
+<text x="32.8" y="296.0" fill="#d5d8de">Complete:</text>
+<text x="116.8" y="296.0" fill="#d5d8de">every</text>
+<text x="167.2" y="296.0" fill="#d5d8de">role</text>
+<text x="209.2" y="296.0" fill="#d5d8de">is</text>
+<text x="234.4" y="296.0" fill="#d5d8de">signed</text>
+<text x="293.2" y="296.0" fill="#d5d8de">and</text>
+<text x="326.8" y="296.0" fill="#d5d8de">describes</text>
+<text x="410.8" y="296.0" fill="#d5d8de">the</text>
+<text x="444.4" y="296.0" fill="#d5d8de">newest</text>
+<text x="503.2" y="296.0" fill="#d5d8de">version</text>
+<text x="570.4" y="296.0" fill="#d5d8de">of</text>
+<text x="595.6" y="296.0" fill="#d5d8de">the</text>
+<text x="629.2" y="296.0" fill="#d5d8de">one</text>
+<text x="662.8" y="296.0" fill="#d5d8de">below</text>
+<text x="713.2" y="296.0" fill="#d5d8de">it.</text>
 <rect x="884.8" y="282.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="301.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="884.8" y="301.0" width="1.2" height="19" fill="#3fb0b8"/>
@@ -74,10 +142,15 @@
 <rect x="19.6" y="586.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="884.8" y="586.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="605.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="32.8" y="619.0" textLength="33.6" lengthAdjust="spacingAndGlyphs" fill="#2f9e6a">done</text>
-<text x="66.4" y="619.0" textLength="210.0" lengthAdjust="spacingAndGlyphs" fill="#7f95a3"> · Enter back to the menu</text>
+<text x="32.8" y="619.0" fill="#2f9e6a">done</text>
+<text x="74.8" y="619.0" fill="#7f95a3">·</text>
+<text x="91.6" y="619.0" fill="#7f95a3">Enter</text>
+<text x="142.0" y="619.0" fill="#7f95a3">back</text>
+<text x="184.0" y="619.0" fill="#7f95a3">to</text>
+<text x="209.2" y="619.0" fill="#7f95a3">the</text>
+<text x="242.8" y="619.0" fill="#7f95a3">menu</text>
 <rect x="884.8" y="605.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="624.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="884.8" y="624.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="16.0" y="657.0" textLength="873.6" lengthAdjust="spacingAndGlyphs" fill="#3fb0b8">╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯</text>
+<text x="16.0" y="657.0" fill="#3fb0b8">╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯</text>
 </svg>

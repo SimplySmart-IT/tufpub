@@ -1,103 +1,180 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="906" height="678" viewBox="0 0 906 678" font-family="DejaVu Sans Mono, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">
+<svg xmlns="http://www.w3.org/2000/svg" width="906" height="678" viewBox="0 0 906 678" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="14">
 <rect width="100%" height="100%" rx="8" fill="#16181d"/>
-<text x="16.0" y="30.0" textLength="873.6" lengthAdjust="spacingAndGlyphs" fill="#3fb0b8">╭──────────────────────────────────────────────────────────────────────────────────────────────────────╮</text>
+<text x="16.0" y="30.0" fill="#3fb0b8">╭──────────────────────────────────────────────────────────────────────────────────────────────────────╮</text>
 <rect x="19.6" y="35.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="32.8" y="49.0" textLength="50.4" lengthAdjust="spacingAndGlyphs" fill="#3fb0b8" font-weight="bold">TUFpub</text>
-<text x="83.2" y="49.0" textLength="386.4" lengthAdjust="spacingAndGlyphs" fill="#7f95a3">  dev  ·  signed updates for Joomla extensions</text>
+<text x="32.8" y="49.0" fill="#3fb0b8" font-weight="bold">TUFpub</text>
+<text x="100.0" y="49.0" fill="#7f95a3">dev</text>
+<text x="142.0" y="49.0" fill="#7f95a3">·</text>
+<text x="167.2" y="49.0" fill="#7f95a3">signed</text>
+<text x="226.0" y="49.0" fill="#7f95a3">updates</text>
+<text x="293.2" y="49.0" fill="#7f95a3">for</text>
+<text x="326.8" y="49.0" fill="#7f95a3">Joomla</text>
+<text x="385.6" y="49.0" fill="#7f95a3">extensions</text>
 <rect x="884.8" y="35.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="54.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="884.8" y="54.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="73.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="32.8" y="87.0" textLength="109.2" lengthAdjust="spacingAndGlyphs" fill="#3fb0b8" font-weight="bold">Update host  </text>
-<text x="142.0" y="87.0" textLength="92.4" lengthAdjust="spacingAndGlyphs" fill="#7f95a3">Directory  </text>
-<text x="234.4" y="87.0" textLength="646.8" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">/tmp/tufpub-demo/updates.example.org                                         </text>
+<text x="32.8" y="87.0" fill="#3fb0b8" font-weight="bold">Update</text>
+<text x="91.6" y="87.0" fill="#3fb0b8" font-weight="bold">host</text>
+<text x="142.0" y="87.0" fill="#7f95a3">Directory</text>
+<text x="234.4" y="87.0" fill="#d5d8de">/tmp/tufpub-demo/updates.example.org</text>
 <rect x="884.8" y="73.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="92.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="142.0" y="106.0" textLength="92.4" lengthAdjust="spacingAndGlyphs" fill="#7f95a3">Address    </text>
-<text x="234.4" y="106.0" textLength="646.8" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">https://updates.example.org                                                  </text>
+<text x="142.0" y="106.0" fill="#7f95a3">Address</text>
+<text x="234.4" y="106.0" fill="#d5d8de">https://updates.example.org</text>
 <rect x="884.8" y="92.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="111.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="32.8" y="125.0" textLength="109.2" lengthAdjust="spacingAndGlyphs" fill="#3fb0b8" font-weight="bold">Signing      </text>
-<text x="142.0" y="125.0" textLength="92.4" lengthAdjust="spacingAndGlyphs" fill="#7f95a3">Keys       </text>
-<text x="234.4" y="125.0" textLength="646.8" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">directory /tmp/tufpub-demo/keys                                              </text>
+<text x="32.8" y="125.0" fill="#3fb0b8" font-weight="bold">Signing</text>
+<text x="142.0" y="125.0" fill="#7f95a3">Keys</text>
+<text x="234.4" y="125.0" fill="#d5d8de">directory</text>
+<text x="318.4" y="125.0" fill="#d5d8de">/tmp/tufpub-demo/keys</text>
 <rect x="884.8" y="111.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="130.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="32.8" y="144.0" textLength="109.2" lengthAdjust="spacingAndGlyphs" fill="#3fb0b8" font-weight="bold">Forgejo      </text>
-<text x="142.0" y="144.0" textLength="92.4" lengthAdjust="spacingAndGlyphs" fill="#7f95a3">Server     </text>
-<text x="234.4" y="144.0" textLength="646.8" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">https://git.example.org                                                      </text>
+<text x="32.8" y="144.0" fill="#3fb0b8" font-weight="bold">Forgejo</text>
+<text x="142.0" y="144.0" fill="#7f95a3">Server</text>
+<text x="234.4" y="144.0" fill="#d5d8de">https://git.example.org</text>
 <rect x="884.8" y="130.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="149.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="142.0" y="163.0" textLength="92.4" lengthAdjust="spacingAndGlyphs" fill="#7f95a3">API token  </text>
-<text x="234.4" y="163.0" textLength="646.8" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">$FORGEJO_TOKEN                                                               </text>
+<text x="142.0" y="163.0" fill="#7f95a3">API</text>
+<text x="175.6" y="163.0" fill="#7f95a3">token</text>
+<text x="234.4" y="163.0" fill="#d5d8de">$FORGEJO_TOKEN</text>
 <rect x="884.8" y="149.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="168.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="884.8" y="168.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="187.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="32.8" y="201.0" textLength="109.2" lengthAdjust="spacingAndGlyphs" fill="#3fb0b8" font-weight="bold">Metadata     </text>
-<text x="142.0" y="201.0" textLength="92.4" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">root       </text>
-<text x="234.4" y="201.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#7f95a3">v1   </text>
-<text x="293.2" y="201.0" textLength="109.2" lengthAdjust="spacingAndGlyphs" fill="#2f9e6a">365 days left</text>
+<text x="32.8" y="201.0" fill="#3fb0b8" font-weight="bold">Metadata</text>
+<text x="142.0" y="201.0" fill="#d5d8de">root</text>
+<text x="234.4" y="201.0" fill="#7f95a3">v1</text>
+<text x="293.2" y="201.0" fill="#2f9e6a">365</text>
+<text x="326.8" y="201.0" fill="#2f9e6a">days</text>
+<text x="368.8" y="201.0" fill="#2f9e6a">left</text>
 <rect x="884.8" y="187.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="206.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="24.4" y="220.0" textLength="210.0" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">              targets    </text>
-<text x="234.4" y="220.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#7f95a3">v4   </text>
-<text x="293.2" y="220.0" textLength="109.2" lengthAdjust="spacingAndGlyphs" fill="#2f9e6a">180 days left</text>
-<text x="402.4" y="220.0" textLength="193.2" lengthAdjust="spacingAndGlyphs" fill="#7f95a3">  6 files, 2 extensions</text>
+<text x="142.0" y="220.0" fill="#d5d8de">targets</text>
+<text x="234.4" y="220.0" fill="#7f95a3">v4</text>
+<text x="293.2" y="220.0" fill="#2f9e6a">180</text>
+<text x="326.8" y="220.0" fill="#2f9e6a">days</text>
+<text x="368.8" y="220.0" fill="#2f9e6a">left</text>
+<text x="419.2" y="220.0" fill="#7f95a3">6</text>
+<text x="436.0" y="220.0" fill="#7f95a3">files,</text>
+<text x="494.8" y="220.0" fill="#7f95a3">2</text>
+<text x="511.6" y="220.0" fill="#7f95a3">extensions</text>
 <rect x="884.8" y="206.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="225.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="24.4" y="239.0" textLength="210.0" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">              snapshot   </text>
-<text x="234.4" y="239.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#7f95a3">v4   </text>
-<text x="293.2" y="239.0" textLength="100.8" lengthAdjust="spacingAndGlyphs" fill="#2f9e6a">14 days left</text>
+<text x="142.0" y="239.0" fill="#d5d8de">snapshot</text>
+<text x="234.4" y="239.0" fill="#7f95a3">v4</text>
+<text x="293.2" y="239.0" fill="#2f9e6a">14</text>
+<text x="318.4" y="239.0" fill="#2f9e6a">days</text>
+<text x="360.4" y="239.0" fill="#2f9e6a">left</text>
 <rect x="884.8" y="225.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="244.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="24.4" y="258.0" textLength="210.0" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">              timestamp  </text>
-<text x="234.4" y="258.0" textLength="42.0" lengthAdjust="spacingAndGlyphs" fill="#7f95a3">v4   </text>
-<text x="293.2" y="258.0" textLength="92.4" lengthAdjust="spacingAndGlyphs" fill="#2f9e6a">7 days left</text>
+<text x="142.0" y="258.0" fill="#d5d8de">timestamp</text>
+<text x="234.4" y="258.0" fill="#7f95a3">v4</text>
+<text x="293.2" y="258.0" fill="#2f9e6a">7</text>
+<text x="310.0" y="258.0" fill="#2f9e6a">days</text>
+<text x="352.0" y="258.0" fill="#2f9e6a">left</text>
 <rect x="884.8" y="244.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="263.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="884.8" y="263.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="282.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="32.8" y="296.0" textLength="294.0" lengthAdjust="spacingAndGlyphs" fill="#3fb0b8" font-weight="bold">Release      › 1  Publish a release</text>
-<text x="326.8" y="296.0" textLength="462.0" lengthAdjust="spacingAndGlyphs" fill="#7f95a3">  download a published release, check it, confirm, sign</text>
+<text x="32.8" y="296.0" fill="#3fb0b8" font-weight="bold">Release</text>
+<text x="142.0" y="296.0" fill="#3fb0b8" font-weight="bold">›</text>
+<text x="158.8" y="296.0" fill="#3fb0b8" font-weight="bold">1</text>
+<text x="184.0" y="296.0" fill="#3fb0b8" font-weight="bold">Publish</text>
+<text x="251.2" y="296.0" fill="#3fb0b8" font-weight="bold">a</text>
+<text x="268.0" y="296.0" fill="#3fb0b8" font-weight="bold">release</text>
+<text x="343.6" y="296.0" fill="#7f95a3">download</text>
+<text x="419.2" y="296.0" fill="#7f95a3">a</text>
+<text x="436.0" y="296.0" fill="#7f95a3">published</text>
+<text x="520.0" y="296.0" fill="#7f95a3">release,</text>
+<text x="595.6" y="296.0" fill="#7f95a3">check</text>
+<text x="646.0" y="296.0" fill="#7f95a3">it,</text>
+<text x="679.6" y="296.0" fill="#7f95a3">confirm,</text>
+<text x="755.2" y="296.0" fill="#7f95a3">sign</text>
 <rect x="884.8" y="282.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="301.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="158.8" y="315.0" textLength="302.4" lengthAdjust="spacingAndGlyphs" fill="#7f95a3">·  Add my signature  (single signer)</text>
+<text x="158.8" y="315.0" fill="#7f95a3">·</text>
+<text x="184.0" y="315.0" fill="#7f95a3">Add</text>
+<text x="217.6" y="315.0" fill="#7f95a3">my</text>
+<text x="242.8" y="315.0" fill="#7f95a3">signature</text>
+<text x="335.2" y="315.0" fill="#7f95a3">(single</text>
+<text x="402.4" y="315.0" fill="#7f95a3">signer)</text>
 <rect x="884.8" y="301.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="320.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="158.8" y="334.0" textLength="25.2" lengthAdjust="spacingAndGlyphs" fill="#7f95a3">2  </text>
-<text x="184.0" y="334.0" textLength="697.2" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">Transfer to the update host                                                        </text>
+<text x="158.8" y="334.0" fill="#7f95a3">2</text>
+<text x="184.0" y="334.0" fill="#d5d8de">Transfer</text>
+<text x="259.6" y="334.0" fill="#d5d8de">to</text>
+<text x="284.8" y="334.0" fill="#d5d8de">the</text>
+<text x="318.4" y="334.0" fill="#d5d8de">update</text>
+<text x="377.2" y="334.0" fill="#d5d8de">host</text>
 <rect x="884.8" y="320.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="339.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="884.8" y="339.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="358.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="32.8" y="372.0" textLength="109.2" lengthAdjust="spacingAndGlyphs" fill="#3fb0b8" font-weight="bold">Maintenance  </text>
-<text x="184.0" y="372.0" textLength="697.2" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">Renew snapshot and timestamp                                                       </text>
+<text x="32.8" y="372.0" fill="#3fb0b8" font-weight="bold">Maintenance</text>
+<text x="184.0" y="372.0" fill="#d5d8de">Renew</text>
+<text x="234.4" y="372.0" fill="#d5d8de">snapshot</text>
+<text x="310.0" y="372.0" fill="#d5d8de">and</text>
+<text x="343.6" y="372.0" fill="#d5d8de">timestamp</text>
 <rect x="884.8" y="358.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="377.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="184.0" y="391.0" textLength="697.2" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">Correct a changelog                                                                </text>
+<text x="184.0" y="391.0" fill="#d5d8de">Correct</text>
+<text x="251.2" y="391.0" fill="#d5d8de">a</text>
+<text x="268.0" y="391.0" fill="#d5d8de">changelog</text>
 <rect x="884.8" y="377.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="396.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="184.0" y="410.0" textLength="697.2" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">Withdraw an archive                                                                </text>
+<text x="184.0" y="410.0" fill="#d5d8de">Withdraw</text>
+<text x="259.6" y="410.0" fill="#d5d8de">an</text>
+<text x="284.8" y="410.0" fill="#d5d8de">archive</text>
 <rect x="884.8" y="396.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="415.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="184.0" y="429.0" textLength="697.2" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">Check the signatures                                                               </text>
+<text x="184.0" y="429.0" fill="#d5d8de">Check</text>
+<text x="234.4" y="429.0" fill="#d5d8de">the</text>
+<text x="268.0" y="429.0" fill="#d5d8de">signatures</text>
 <rect x="884.8" y="415.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="434.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="184.0" y="448.0" textLength="697.2" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">Published files                                                                    </text>
+<text x="184.0" y="448.0" fill="#d5d8de">Published</text>
+<text x="268.0" y="448.0" fill="#d5d8de">files</text>
 <rect x="884.8" y="434.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="453.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="884.8" y="453.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="472.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="32.8" y="486.0" textLength="109.2" lengthAdjust="spacingAndGlyphs" fill="#3fb0b8" font-weight="bold">Setup        </text>
-<text x="184.0" y="486.0" textLength="697.2" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">Repository and keys                                                                </text>
+<text x="32.8" y="486.0" fill="#3fb0b8" font-weight="bold">Setup</text>
+<text x="184.0" y="486.0" fill="#d5d8de">Repository</text>
+<text x="276.4" y="486.0" fill="#d5d8de">and</text>
+<text x="310.0" y="486.0" fill="#d5d8de">keys</text>
 <rect x="884.8" y="472.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="491.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="184.0" y="505.0" textLength="697.2" lengthAdjust="spacingAndGlyphs" fill="#d5d8de">Settings of this repository                                                        </text>
+<text x="184.0" y="505.0" fill="#d5d8de">Settings</text>
+<text x="259.6" y="505.0" fill="#d5d8de">of</text>
+<text x="284.8" y="505.0" fill="#d5d8de">this</text>
+<text x="326.8" y="505.0" fill="#d5d8de">repository</text>
 <rect x="884.8" y="491.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="510.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="884.8" y="510.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="529.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="32.8" y="543.0" textLength="747.6" lengthAdjust="spacingAndGlyphs" fill="#7f95a3">↑/↓ choose · Enter run · e settings · s repository and keys · r reload · T theme · q quit</text>
+<text x="32.8" y="543.0" fill="#7f95a3">↑/↓</text>
+<text x="66.4" y="543.0" fill="#7f95a3">choose</text>
+<text x="125.2" y="543.0" fill="#7f95a3">·</text>
+<text x="142.0" y="543.0" fill="#7f95a3">Enter</text>
+<text x="192.4" y="543.0" fill="#7f95a3">run</text>
+<text x="226.0" y="543.0" fill="#7f95a3">·</text>
+<text x="242.8" y="543.0" fill="#7f95a3">e</text>
+<text x="259.6" y="543.0" fill="#7f95a3">settings</text>
+<text x="335.2" y="543.0" fill="#7f95a3">·</text>
+<text x="352.0" y="543.0" fill="#7f95a3">s</text>
+<text x="368.8" y="543.0" fill="#7f95a3">repository</text>
+<text x="461.2" y="543.0" fill="#7f95a3">and</text>
+<text x="494.8" y="543.0" fill="#7f95a3">keys</text>
+<text x="536.8" y="543.0" fill="#7f95a3">·</text>
+<text x="553.6" y="543.0" fill="#7f95a3">r</text>
+<text x="570.4" y="543.0" fill="#7f95a3">reload</text>
+<text x="629.2" y="543.0" fill="#7f95a3">·</text>
+<text x="646.0" y="543.0" fill="#7f95a3">T</text>
+<text x="662.8" y="543.0" fill="#7f95a3">theme</text>
+<text x="713.2" y="543.0" fill="#7f95a3">·</text>
+<text x="730.0" y="543.0" fill="#7f95a3">q</text>
+<text x="746.8" y="543.0" fill="#7f95a3">quit</text>
 <rect x="884.8" y="529.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="548.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="884.8" y="548.0" width="1.2" height="19" fill="#3fb0b8"/>
@@ -109,5 +186,5 @@
 <rect x="884.8" y="605.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="19.6" y="624.0" width="1.2" height="19" fill="#3fb0b8"/>
 <rect x="884.8" y="624.0" width="1.2" height="19" fill="#3fb0b8"/>
-<text x="16.0" y="657.0" textLength="873.6" lengthAdjust="spacingAndGlyphs" fill="#3fb0b8">╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯</text>
+<text x="16.0" y="657.0" fill="#3fb0b8">╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯</text>
 </svg>
