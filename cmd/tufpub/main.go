@@ -241,20 +241,54 @@ func privKey(path string) ed25519.PrivateKey {
 }
 
 // finish signs snapshot and timestamp after the targets were signed, if
-// -keys names where their keys are; otherwise it says what is left to do.
-func finish(r tuf.Repo) {
+// -keys names where their keys are, and prints what was signed and written.
+// extra are further rows of the "Signed" block, files the changes below
+// <repo>/targets as pairs of what happened and the path.
+func finish(r tuf.Repo, extra, files [][2]string) {
+	roles := []string{tuf.Targets}
 	snapshot, timestamp := keyFor(tuf.Snapshot, ""), keyFor(tuf.Timestamp, "")
-	if !haveKey(snapshot) || !haveKey(timestamp) {
-		fmt.Println("next: tufpub snapshot, then tufpub timestamp")
-		return
+	next := "Run tufpub snapshot, then tufpub timestamp: their keys are not at hand."
+	if haveKey(snapshot) && haveKey(timestamp) {
+		_, err := r.WriteSnapshot(privKey(snapshot), lifetime(r, tuf.Snapshot, 0))
+		fail(err)
+		_, err = r.WriteTimestamp(privKey(timestamp), lifetime(r, tuf.Timestamp, 0))
+		fail(err)
+		roles = append(roles, tuf.Snapshot, tuf.Timestamp)
+		next = "All roles are signed. Commit and push, or transfer to the update host."
 	}
-	v, err := r.WriteSnapshot(privKey(snapshot), lifetime(r, tuf.Snapshot, 0))
+	printSigned(r, roles, extra, files, next)
+}
+
+// printSigned prints the overview after signing: the roles with version and
+// end of validity, the changed files, and what to do next.
+func printSigned(r tuf.Repo, roles []string, extra, files [][2]string, next string) {
+	status, err := r.Status()
 	fail(err)
-	fmt.Printf("wrote metadata/%d.snapshot.json\n", v)
-	v, err = r.WriteTimestamp(privKey(timestamp), lifetime(r, tuf.Timestamp, 0))
-	fail(err)
-	fmt.Printf("wrote metadata/timestamp.json, version %d\n", v)
-	fmt.Println("all roles are signed; commit and push, or deploy")
+	fmt.Println("\nSigned")
+	for _, role := range roles {
+		for _, st := range status {
+			if st.Role != role {
+				continue
+			}
+			file := fmt.Sprintf("%d.%s.json", st.Version, role)
+			if role == tuf.Timestamp {
+				file = "timestamp.json"
+			}
+			fmt.Printf("  %-11s version %-4d valid until %s   metadata/%s\n",
+				strings.ToUpper(role[:1])+role[1:], st.Version, st.Expires.Format("2006-01-02"), file)
+		}
+	}
+	for _, row := range extra {
+		fmt.Printf("  %-11s %s\n", row[0], row[1])
+	}
+	if len(files) > 0 {
+		fmt.Println("\nFiles in targets/")
+		for _, f := range files {
+			fmt.Printf("  %-11s %s\n", f[0], f[1])
+		}
+	}
+	fmt.Println("\nNext")
+	fmt.Println("  " + next)
 }
 
 // roleKeyID finds the key of role that which names: a public key file, or
@@ -304,14 +338,34 @@ func doFetch(r tuf.Repo, server, source, tag, asset, out string, pre bool) {
 	got, err := forgejo.Fetch(forgejo.Options{Server: server, Repo: source, Tag: tag,
 		Token: forgejoToken(), Asset: asset, PreRelease: pre, Out: out, TagSigners: cfg.TagSigners})
 	fail(err)
+	fmt.Printf("Downloaded from %s, tag %s\n", source, tag)
 	if got.Commit != "" {
-		fmt.Printf("tag %s is signed by %s, commit %s\n", tag, got.Signer, got.Commit)
+		fmt.Printf("  %-11s signed by %s\n  %-11s %s\n", "Tag", got.Signer, "Commit", got.Commit)
 	} else {
-		fmt.Printf("tag %s: signature NOT checked (no tag_signers in tufpub.json of -repo)\n", tag)
+		fmt.Printf("  %-11s signature NOT checked\n  %-11s (tufpub.json of the repository lists no tag_signers)\n", "Tag", "")
 	}
+	width := 0
 	for _, f := range got.Files {
-		fmt.Printf("%s  %8d  %s\n", f.SHA256, f.Size, filepath.Join(out, f.Name))
+		width = max(width, len(f.Name))
 	}
+	for i, f := range got.Files {
+		label := ""
+		if i == 0 {
+			label = "Files"
+		}
+		fmt.Printf("  %-11s %-*s  %9s\n  %-11s   sha256 %s\n", label, width, f.Name, byteSize(f.Size), "", f.SHA256)
+	}
+}
+
+// byteSize writes a number of bytes the way a file manager does.
+func byteSize(n int64) string {
+	switch {
+	case n < 1000:
+		return fmt.Sprintf("%d B", n)
+	case n < 1000*1000:
+		return fmt.Sprintf("%.1f kB", float64(n)/1000)
+	}
+	return fmt.Sprintf("%.1f MB", float64(n)/1000/1000)
 }
 
 // lifetime returns the -days value, or the configured default for role.
@@ -340,27 +394,30 @@ func signTargets(r tuf.Repo, u tuf.TargetsUpdate, retention, key string, days in
 		derived, err = derive(infos)
 		return derived, err
 	}
-	v, res, err := r.UpdateTargets(u, privKey(keyFor(tuf.Targets, key)))
+	_, res, err := r.UpdateTargets(u, privKey(keyFor(tuf.Targets, key)))
 	fail(err)
 	for _, t := range append(u.Add, derived...) {
 		file := filepath.Join(r.Dir, "targets", filepath.FromSlash(t.Path))
 		fail(os.MkdirAll(filepath.Dir(file), 0o755))
 		fail(os.WriteFile(file, t.Data, 0o644))
 	}
-	fmt.Printf("wrote metadata/%d.targets.json (retention: %s)\n", v, u.Retention)
+	var files [][2]string
+	for _, t := range u.Add {
+		files = append(files, [2]string{"Written", t.Path})
+	}
 	for _, t := range derived {
-		fmt.Println("rewrote   ", t.Path)
+		files = append(files, [2]string{"Rewritten", t.Path})
 	}
 	for _, p := range res.Removed {
-		fmt.Println("removed   ", p)
+		files = append(files, [2]string{"Removed", p})
 	}
 	for _, p := range res.Archived {
-		fmt.Println("archived  ", p)
+		files = append(files, [2]string{"Archived", p})
 	}
 	for _, p := range res.Unarchived {
-		fmt.Println("unarchived", p)
+		files = append(files, [2]string{"Unarchived", p})
 	}
-	finish(r)
+	finish(r, [][2]string{{"Retention", u.Retention}}, files)
 }
 
 // updateSources changes <repo>/sources.json, the unsigned note of where each
@@ -405,48 +462,80 @@ func publishedFile(r tuf.Repo, infos []tuf.TargetInfo, path string) []byte {
 	return nil
 }
 
-func printPlan(r tuf.Repo, p joomla.Plan, baseURL string, add []tuf.Target) {
+func printPlan(r tuf.Repo, p joomla.Plan, baseURL string, add []tuf.Target, changelog []string) {
 	m, s := p.Manifest, p.Settings
-	fmt.Printf("extension   %s  (%s, element %s", s.Name, m.Type, m.Element)
+	row := func(label, format string, a ...any) {
+		fmt.Printf("  %-11s "+format+"\n", append([]any{label}, a...)...)
+	}
+	fmt.Println("Release")
+	kind := fmt.Sprintf("%s, element %s", m.Type, m.Element)
 	if m.Folder != "" {
-		fmt.Printf(", folder %s", m.Folder)
+		kind += ", folder " + m.Folder
 	}
-	fmt.Printf(", client %s)\n", m.Client)
-	fmt.Printf("version     %s", m.Version)
+	row("Extension", "%s", s.Name)
+	row("", "%s, client %s", kind, m.Client)
 	if p.Previous != nil {
-		fmt.Printf("  (newest published: %s)", p.Previous.Attributes.Version)
+		row("Version", "%s  (newest published: %s)", m.Version, p.Previous.Attributes.Version)
 	} else {
-		fmt.Print("  (first release of this extension)")
+		row("Version", "%s  (first release of this extension)", m.Version)
 	}
-	fmt.Printf("\nJoomla      %s   targetplatform %s\n", strings.Join(s.Joomla, ", "), joomla.TargetPlatform(s.Joomla))
-	fmt.Printf("PHP         %s or newer\n", s.PHPMinimum)
-	for _, t := range add {
-		fmt.Printf("publishes   %s/%s  (%d bytes)\n", baseURL, t.Path, len(t.Data))
-	}
-	fmt.Printf("rewrites    %s/%s/updates.xml\n", baseURL, s.Path)
-	fmt.Printf("archive     %d files\n", len(p.Files))
+	row("Joomla", "%s  (targetplatform %s)", strings.Join(s.Joomla, ", "), joomla.TargetPlatform(s.Joomla))
+	row("PHP", "%s or newer", s.PHPMinimum)
+	row("Archive", "%s", count(len(p.Files), "file"))
 	if p.Previous != nil {
 		old, err := os.ReadFile(filepath.Join(r.Dir, "targets", filepath.FromSlash(p.Previous.Path)))
 		if err != nil {
-			fmt.Printf("            (no file comparison: %s is not in <repo>/targets)\n", p.Previous.Path)
+			row("", "(no file comparison: %s is not in <repo>/targets)", p.Previous.Path)
 		} else if _, before, err := joomla.ReadManifest(old); err == nil {
 			added, removed := joomla.DiffFiles(before, p.Files)
-			fmt.Printf("            compared with %s: %d added, %d removed\n", p.Previous.Attributes.Version, len(added), len(removed))
+			row("", "compared with %s: %d added, %d removed", p.Previous.Attributes.Version, len(added), len(removed))
 			for _, f := range added {
-				fmt.Println("            + " + f)
+				row("", "+ %s", f)
 			}
 			for _, f := range removed {
-				fmt.Println("            - " + f)
+				row("", "- %s", f)
 			}
 		}
 	}
+	if len(changelog) > 0 {
+		row("Changelog", "adds %s", strings.Join(changelog, ", "))
+	}
+
+	fmt.Printf("\nWill be published under %s/%s/\n", strings.TrimSuffix(baseURL, "/"), s.Path)
 	withChangelog := false
+	short := func(path string) string { return strings.TrimPrefix(path, s.Path+"/") }
+	width := len("updates.xml")
 	for _, t := range add {
-		withChangelog = withChangelog || strings.HasSuffix(t.Path, "/changelog.xml")
+		width = max(width, len(short(t.Path)))
 	}
-	for _, w := range append(p.Warnings, p.AddressWarnings(baseURL, withChangelog)...) {
-		fmt.Println("WARNING     " + w)
+	for _, t := range add {
+		label := "New"
+		if strings.HasSuffix(t.Path, "/changelog.xml") {
+			withChangelog = true
+			if publishedBefore(r, t.Path) {
+				label = "Rewritten"
+			}
+		}
+		row(label, "%-*s  %9s", width, short(t.Path), byteSize(int64(len(t.Data))))
 	}
+	label := "New"
+	if publishedBefore(r, s.Path+"/updates.xml") {
+		label = "Rewritten"
+	}
+	row(label, "updates.xml")
+	warnings := append(p.Warnings, p.AddressWarnings(baseURL, withChangelog)...)
+	if len(warnings) > 0 {
+		fmt.Println()
+	}
+	for _, w := range warnings {
+		fmt.Println("WARNING: " + w)
+	}
+}
+
+// publishedBefore reports whether path is already in <repo>/targets.
+func publishedBefore(r tuf.Repo, path string) bool {
+	_, err := os.Stat(filepath.Join(r.Dir, "targets", filepath.FromSlash(path)))
+	return err == nil
 }
 
 func printRoot(st tuf.RootStatus) {
@@ -853,7 +942,7 @@ Back up the directory and the passphrase in different places.
 		plan, err := joomla.NewPlan(archive, pkg, existing)
 		fail(err)
 		add := []tuf.Target{{Path: plan.Path, Data: archive, Custom: plan.Attributes.Map()}}
-		changelogNote := ""
+		var logAdds []string
 		if *changelog != "" {
 			incoming, err := os.ReadFile(*changelog)
 			fail(err)
@@ -861,12 +950,9 @@ Back up the directory and the passphrase in different places.
 			merged, added, err := joomla.MergeChangelog(publishedFile(r, existing, path), incoming, plan.Manifest)
 			fail(err)
 			add = append(add, tuf.Target{Path: path, Data: merged})
-			changelogNote = "changelog   adds " + strings.Join(added, ", ")
+			logAdds = added
 		}
-		printPlan(r, plan, cfg.BaseURL, add)
-		if changelogNote != "" {
-			fmt.Println(changelogNote)
-		}
+		printPlan(r, plan, cfg.BaseURL, add, logAdds)
 		if *dry {
 			return
 		}
@@ -1158,8 +1244,7 @@ Back up the directory and the passphrase in different places.
 		}
 		who, err = r.SignTargets(privKey(keyFor(tuf.Targets, *key)))
 		fail(err)
-		fmt.Printf("wrote metadata/%d.targets.json, now signed by %s\n", who.Version, shortIDs(who.Signed))
-		finish(r)
+		finish(r, [][2]string{{"Signers", shortIDs(who.Signed)}}, nil)
 
 	case "root-sign":
 		key := fs.String("key", "", "private root key file, or - for standard input")
@@ -1218,12 +1303,11 @@ Back up the directory and the passphrase in different places.
 		if !haveKey(snapshot) || !haveKey(timestamp) {
 			fail(fmt.Errorf("renew needs the snapshot and the timestamp key: give -keys or a KeePassXC entry, or run tufpub snapshot and tufpub timestamp with -key"))
 		}
-		v, err := r.WriteSnapshot(privKey(snapshot), lifetime(r, tuf.Snapshot, 0))
+		_, err := r.WriteSnapshot(privKey(snapshot), lifetime(r, tuf.Snapshot, 0))
 		fail(err)
-		fmt.Printf("wrote metadata/%d.snapshot.json\n", v)
-		v, err = r.WriteTimestamp(privKey(timestamp), lifetime(r, tuf.Timestamp, 0))
+		_, err = r.WriteTimestamp(privKey(timestamp), lifetime(r, tuf.Timestamp, 0))
 		fail(err)
-		fmt.Printf("wrote metadata/timestamp.json, version %d\n", v)
+		printSigned(r, []string{tuf.Snapshot, tuf.Timestamp}, nil, nil, "Commit and push, or transfer to the update host.")
 
 	case "deploy":
 		dry := fs.Bool("dry-run", false, "show what would be transferred")
