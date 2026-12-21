@@ -252,6 +252,16 @@ type uiAction struct {
 	Show             bool                                      // show Pick as a plain list, run nothing
 	Confirm          string                                    // question asked before the command runs, about the picked line
 	Apply            func(m *uiModel, f []uiField) error       // or: change the menu itself, run nothing
+	Muted            bool                                      // listed, but not a step here: drawn dimmed and not numbered
+}
+
+// cosignHint says what "Add my signature" is for, or why there is nothing to
+// add in a repository with one signer.
+func cosignHint(s uiState) string {
+	if len(s.signers.Trusted) < 2 {
+		return "not needed here: one signer signs releases; a second one joins with tufpub join"
+	}
+	return "sign the newest targets version another signer published, after comparing it"
 }
 
 // The menu is grouped by what one does when: the steps of a release in their
@@ -565,7 +575,7 @@ func uiCommands(s uiState) []uiAction {
 		},
 		{
 			Key: "cosign", Label: "Add my signature",
-			Hint: "sign the newest targets version another signer published, after comparing it",
+			Hint: cosignHint(s), Muted: len(s.signers.Trusted) < 2,
 			Args: func([]uiField, string) []string { return []string{"cosign"} },
 		},
 		{
@@ -877,17 +887,25 @@ func (m uiModel) View() tea.View {
 			// the steps of a release are numbered: that is their order
 			number := "   "
 			// and so are the first steps in a directory that is no repository yet
-			if step++; group == groupRelease || !m.state.initialised {
+			if a.Muted {
+				number = "·  "
+			} else if step++; group == groupRelease || !m.state.initialised {
 				number = fmt.Sprintf("%d  ", step)
+			}
+			label := a.Label
+			if a.Muted {
+				label += "  (single signer)"
 			}
 			if i == m.cursor {
 				hint := []rune("  " + a.Hint)
-				if room := m.width - 4 - uiColumn - len([]rune("› "+number+a.Label)); m.width > 0 && len(hint) > room {
+				if room := m.width - 4 - uiColumn - len([]rune("› "+number+label)); m.width > 0 && len(hint) > room {
 					hint = append(hint[:max(room-1, 0)], '…') // one line, whatever the width
 				}
-				b.WriteString(column + st.selected.Render("› "+number+a.Label) + st.dim.Render(string(hint)) + "\n")
+				b.WriteString(column + st.selected.Render("› "+number+label) + st.dim.Render(string(hint)) + "\n")
+			} else if a.Muted {
+				b.WriteString(column + "  " + st.dim.Render(number+label) + "\n")
 			} else {
-				b.WriteString(column + "  " + st.dim.Render(number) + a.Label + "\n")
+				b.WriteString(column + "  " + st.dim.Render(number) + label + "\n")
 			}
 		}
 		b.WriteString("\n" + m.viewFlash())
