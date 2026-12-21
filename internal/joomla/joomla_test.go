@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"tufpub/internal/tuf"
+	"github.com/SimplySmart-IT/tufpub/internal/tuf"
 )
 
 func archive(t *testing.T, files map[string]string) []byte {

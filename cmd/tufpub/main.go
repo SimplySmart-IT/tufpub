@@ -20,16 +20,16 @@ import (
 
 	"golang.org/x/term"
 
-	"tufpub/internal/forgejo"
-	"tufpub/internal/joomla"
-	"tufpub/internal/keepass"
-	"tufpub/internal/tuf"
+	"github.com/SimplySmart-IT/tufpub/internal/forgejo"
+	"github.com/SimplySmart-IT/tufpub/internal/joomla"
+	"github.com/SimplySmart-IT/tufpub/internal/keepass"
+	"github.com/SimplySmart-IT/tufpub/internal/tuf"
 )
 
 // Version is set by scripts/build.sh (git describe).
 var Version = "dev"
 
-const usage = `tufpub - TUF metadata for Joomla extension updates (proof of concept)
+const usage = `TUFpub - TUF metadata for Joomla extension updates (proof of concept)
 
 Usage: tufpub                    menu on the terminal (same as "tufpub ui")
        tufpub <command> [options]

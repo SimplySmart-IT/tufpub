@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"tufpub/internal/tuf"
+	"github.com/SimplySmart-IT/tufpub/internal/tuf"
 )
 
 type changelogEntry struct {

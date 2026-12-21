@@ -23,7 +23,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/creack/pty"
 
-	"tufpub/internal/tuf"
+	"github.com/SimplySmart-IT/tufpub/internal/tuf"
 )
 
 // uiTheme holds the colors of the menu; they work on dark and light terminals.
@@ -866,7 +866,7 @@ func (m uiModel) rows() int {
 func (m uiModel) View() tea.View {
 	st := m.styles
 	var b strings.Builder
-	b.WriteString(st.title.Render("tufpub") + st.dim.Render("  "+Version+"  ·  signed updates for Joomla extensions") + "\n")
+	b.WriteString(st.title.Render("TUFpub") + st.dim.Render("  "+Version+"  ·  signed updates for Joomla extensions") + "\n")
 	if !(m.screen == uiMenu && m.compact()) {
 		b.WriteString("\n")
 	}
@@ -934,7 +934,7 @@ func (m uiModel) View() tea.View {
 	}
 	v := tea.NewView(frame.Render(b.String()))
 	v.AltScreen = true
-	v.WindowTitle = "tufpub"
+	v.WindowTitle = "TUFpub"
 	return v
 }
 

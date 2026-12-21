@@ -5,7 +5,7 @@ import (
 	"path"
 	"strings"
 
-	"tufpub/internal/tuf"
+	"github.com/SimplySmart-IT/tufpub/internal/tuf"
 )
 
 // Plan is a checked release, ready to be shown and signed.

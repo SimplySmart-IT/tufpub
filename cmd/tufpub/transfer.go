@@ -22,8 +22,8 @@ import (
 	"syscall"
 	"time"
 
-	"tufpub/internal/forgejo"
-	"tufpub/internal/tuf"
+	"github.com/SimplySmart-IT/tufpub/internal/forgejo"
+	"github.com/SimplySmart-IT/tufpub/internal/tuf"
 )
 
 // deployEnvNames are the settings a transfer reads from the environment and

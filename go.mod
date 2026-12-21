@@ -1,4 +1,4 @@
-module tufpub
+module github.com/SimplySmart-IT/tufpub
 
 go 1.27
 

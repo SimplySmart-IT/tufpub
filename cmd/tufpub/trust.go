@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"strings"
 
-	"tufpub/internal/tuf"
+	"github.com/SimplySmart-IT/tufpub/internal/tuf"
 )
 
 // rootEnv gives the sha256 of the first root a repository has to start from. A

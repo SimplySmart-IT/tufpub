@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/term"
 
-	"tufpub/internal/tuf"
+	"github.com/SimplySmart-IT/tufpub/internal/tuf"
 )
 
 // openTerminal opens the controlling terminal. Passphrases and confirmations

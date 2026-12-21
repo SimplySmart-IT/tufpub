@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"tufpub/internal/tuf"
+	"github.com/SimplySmart-IT/tufpub/internal/tuf"
 )
 
 func TestExpiryNote(t *testing.T) {

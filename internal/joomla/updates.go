@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"tufpub/internal/tuf"
+	"github.com/SimplySmart-IT/tufpub/internal/tuf"
 )
 
 // Attributes returns the signed attributes of the archive of one version.
